@@ -93,14 +93,25 @@ class BotIntegrator(commands.Cog):
         if self.conv.is_active_in(message.author.id, message.channel.id):
             return
 
-        # Only react to "zero[,] …" messages (NOT bare prefix commands)
+        # Only react to "zero[,] …" messages (NOT bare prefix commands like "zero help")
         after = _strip_zero_prefix(message.content)
         if after is None:
             return
+        
+        # Allow natural language: "zero I added X" or "zero set up X" 
+        # but NOT prefix commands like "zero help", "zero ping", etc.
+        # Check if it's a known prefix command first
+        prefix_cmds = ("help", "ping", "status", "design", "create", "preview", "modify", 
+                       "build", "wipe", "backup", "restore", "setup", "authorize", 
+                       "deauthorize", "authorized", "bots")
         if message.content[:5].lower() == "zero " and not re.match(
             r"^zero,", message.content, re.IGNORECASE
         ):
-            return
+            # Check if it's a known prefix command
+            cmd_word = message.content[5:].split()[0].lower() if len(message.content) > 5 else ""
+            if cmd_word in prefix_cmds:
+                return
+            # Otherwise it might be natural language like "zero I added..." - let it through
 
         m = _ADDED_PATTERN.match(after)
         if m:
@@ -117,6 +128,12 @@ class BotIntegrator(commands.Cog):
     async def _confirm_and_provision(
         self, message: discord.Message, bot_name: str
     ) -> None:
+        requester: discord.Member = message.author  # type: ignore[assignment]
+        if not requester.guild_permissions.manage_channels:
+            await message.reply(
+                "You need **Manage Channels** permission to set up bots."
+            )
+            return
         if not message.guild.me.guild_permissions.manage_channels:
             await message.reply(
                 f"I noticed you added **{bot_name}**! "

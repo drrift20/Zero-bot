@@ -75,7 +75,7 @@ class General(commands.Cog):
         embed.add_field(name="🗄️ Database",     value=db_status,                    inline=True)
         embed.add_field(name="⏱️ Uptime",       value=uptime,                       inline=True)
         embed.add_field(name="🌐 Servers",      value=f"**{guild_count}**",         inline=True)
-        embed.add_field(name="🔗 Provider Chain", value="Gemini Key 1 → Gemini Key 2 → Groq", inline=False)
+        embed.add_field(name="🔗 Provider Chain", value="Gemini Key 1 → Gemini Key 2 → Groq (llama-3.3-70b)", inline=False)
         embed.set_footer(text="Zero × Revolver LLM · Persistence by MongoDB Atlas")
         await ctx.reply(embed=embed)
 

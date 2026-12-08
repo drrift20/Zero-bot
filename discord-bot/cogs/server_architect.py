@@ -1141,7 +1141,13 @@ class ServerArchitect(commands.Cog):
         await progress_msg.edit(content=None, embed=embed, view=None)
 
         # Yua pitch — only on full success
-        self.conv.advance(author_id, PHASE_YUA_FIRST, theme=theme)
+        self.conv.start(
+            author_id,
+            PHASE_YUA_FIRST,
+            theme=theme,
+            channel_id=channel.id,
+            guild_id=guild.id,
+        )
         await asyncio.sleep(1.5)
         await self._send_bot_suggestions(channel, theme)
 

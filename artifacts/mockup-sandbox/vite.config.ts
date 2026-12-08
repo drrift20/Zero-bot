@@ -5,23 +5,20 @@ import path from "path";
 import runtimeErrorOverlay from "@replit/vite-plugin-runtime-error-modal";
 import { mockupPreviewPlugin } from "./mockupPreviewPlugin";
 
-const rawPort = process.env.PORT;
+const isBuild = process.env.NODE_ENV === "production";
 
-if (!rawPort) {
+const rawPort = process.env.PORT;
+const port = rawPort ? Number(rawPort) : (isBuild ? 3000 : undefined);
+
+if (!isBuild && (!rawPort || Number.isNaN(port) || port! <= 0)) {
   throw new Error(
     "PORT environment variable is required but was not provided.",
   );
 }
 
-const port = Number(rawPort);
+const basePath = process.env.BASE_PATH || (isBuild ? "/" : undefined);
 
-if (Number.isNaN(port) || port <= 0) {
-  throw new Error(`Invalid PORT value: "${rawPort}"`);
-}
-
-const basePath = process.env.BASE_PATH;
-
-if (!basePath) {
+if (!isBuild && !basePath) {
   throw new Error(
     "BASE_PATH environment variable is required but was not provided.",
   );

@@ -50,7 +50,7 @@ async def _call_gemini(api_key: str, prompt: str, system_prompt: str | None) -> 
             contents=prompt,
             config=config,
         )
-        return response.text
+        return response.text or ""
 
     return await asyncio.to_thread(_sync)
 
@@ -71,7 +71,7 @@ async def _call_groq(api_key: str, prompt: str, system_prompt: str | None) -> st
             model=GROQ_MODEL,
             messages=messages,
         )
-        return completion.choices[0].message.content
+        return completion.choices[0].message.content or ""
 
     return await asyncio.to_thread(_sync)
 

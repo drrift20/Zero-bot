@@ -10,6 +10,7 @@ Start order:
 import asyncio
 import logging
 import os
+import sys
 from datetime import datetime, timezone
 from threading import Thread
 
@@ -41,7 +42,7 @@ def health():
     return {"status": "ok", "bot": "Zero"}, 200
 
 def run_flask():
-    port = int(os.environ.get("PORT", 5001))
+    port = int(os.environ.get("PORT", "5001"))
     app.run(host="0.0.0.0", port=port, use_reloader=False)
 
 # ── Prefix ────────────────────────────────────────────────────────────────────
@@ -128,6 +129,11 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError) 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    token = os.environ.get("DISCORD_TOKEN")
+    if not token:
+        logger.critical("DISCORD_TOKEN is not set — the bot cannot start.")
+        sys.exit(1)
+
     # 1. Start Flask in a background thread so Render port binds instantly
     flask_thread = Thread(target=run_flask)
     flask_thread.daemon = True
@@ -135,4 +141,4 @@ if __name__ == "__main__":
 
     # 2. Run the Discord bot in the main thread to keep the application alive 24/7
     print("Starting Discord Bot...")
-    bot.run(os.environ.get("DISCORD_TOKEN"))
+    bot.run(token)
