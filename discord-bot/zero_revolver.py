@@ -27,12 +27,7 @@ OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
 
 # Curated model lists - verified working models
 OPENROUTER_MODELS = [
-    # Free tier models only (all keys are free)
-    "meta/muse-ember-1.1:free",
-    "recursive/flint-v1.1:free",
-    "scaledown/toolcall:free",
-    "liquid/lfm-3-1.7b:free",
-    "nvidia/nemotron-3.5-super-vl:free",
+    # Free tier models only (real, verified free models)
     "google/gemini-2.0-flash-exp:free",
     "meta-llama/llama-3.3-70b-instruct:free",
     "mistralai/mistral-small-3.1-24b-instruct:free",

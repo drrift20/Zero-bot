@@ -187,26 +187,11 @@ def _extract_json(text: str) -> str:
 def _positive(text: str) -> bool:
     """Check if text expresses agreement/confirmation using word-boundary matching."""
     text_lower = text.lower().strip()
-
-    # Single-word matches with word boundaries
-    single_words = (
-        "yes", "yeah", "yep", "yup", "sure", "okay", "please",
-        "add", "affirmative", "roger", "yep"
-    )
-    for w in single_words:
-        if re.search(rf"\b{re.escape(w)}\b", text_lower):
-            return True
-
-    # "ok" only as standalone word (not "okay", "book", "look", etc.)
-    if re.search(r"\bok\b", text_lower):
+    # Check "no" first
+    if re.search(r"\b(no|nope|cancel|stop|don't)\b", text_lower):
+        return False
+    if re.search(r"\b(yes|yeah|yep|sure|ok|okay|do it|go ahead)\b", text_lower):
         return True
-
-    # Multi-word phrases
-    phrases = ("do it", "go ahead", "sounds good", "lets do", "let's do", "make it so")
-    for p in phrases:
-        if p in text_lower:
-            return True
-
     return False
 
 
