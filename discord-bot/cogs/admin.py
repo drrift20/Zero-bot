@@ -3,12 +3,12 @@ Admin cog — manage authorized users and roles who can run owner-level commands
 
 Commands (owner only)
 ---------------------
-zero authorize @user          — Grant a user owner-level access to Zero commands.
-zero authorize @role          — Grant a role owner-level access.
-zero deauthorize @user        — Revoke a user's access.
-zero deauthorize @role        — Revoke a role's access.
-zero authorized               — List all authorized users and roles.
-zero bots                     — List all bots Zero has integrated in this server.
+$authorize @user          — Grant a user owner-level access to Zero commands.
+$authorize @role          — Grant a role owner-level access.
+$deauthorize @user        — Revoke a user's access.
+$deauthorize @role        — Revoke a role's access.
+$authorized               — List all authorized users and roles.
+$bots                     — List all bots Zero has integrated in this server.
 """
 
 import logging
@@ -56,7 +56,7 @@ class Admin(commands.Cog):
         if isinstance(error, commands.BadUnionArgument):
             await ctx.reply("Please mention a valid **@user** or **@role**.")
         elif isinstance(error, commands.MissingRequiredArgument):
-            await ctx.reply("Usage: `zero authorize @user` or `zero authorize @role`")
+            await ctx.reply("Usage: `$authorize @user` or `$authorize @role`")
         else:
             logger.error("authorize error: %s", error)
 
@@ -119,7 +119,7 @@ class Admin(commands.Cog):
         if not user_ids and not role_ids:
             embed.description = "No users or roles have been authorized yet."
 
-        embed.set_footer(text="Use `zero authorize @user/role` to add more.")
+        embed.set_footer(text="Use `$authorize @user/role` to add more.")
         await ctx.reply(embed=embed)
 
     # ── bots (list integrated bots) ───────────────────────────────────────────
@@ -138,7 +138,7 @@ class Admin(commands.Cog):
         if not records:
             embed.description = (
                 "No bots have been integrated yet.\n"
-                "Use `zero setup <bot>` or tell me `Zero, I added <bot>` to get started."
+                "Use `$setup <bot>` or tell me `Zero, I added <bot>` to get started."
             )
         else:
             for rec in records:

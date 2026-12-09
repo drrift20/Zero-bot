@@ -71,13 +71,13 @@ class BotIntegrator(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_channels=True)
     async def setup_bot(self, ctx: commands.Context, *, bot_name: str) -> None:
-        """Create dedicated channels for a specific bot. Usage: `zero setup <bot_name>`"""
+        """Create dedicated channels for a specific bot. Usage: `$setup <bot_name>`"""
         await self._provision_bot(ctx.channel, ctx.guild, bot_name, ctx.author)
 
     @setup_bot.error
     async def setup_bot_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
         if isinstance(error, commands.MissingRequiredArgument):
-            await ctx.reply("Please specify a bot name. Example: `zero setup MEE6`")
+            await ctx.reply("Please specify a bot name. Example: `$setup MEE6`")
         elif isinstance(error, commands.MissingPermissions):
             await ctx.reply("You need **Manage Channels** permission to use this command.")
         else:
