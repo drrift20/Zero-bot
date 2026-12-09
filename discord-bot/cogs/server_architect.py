@@ -79,28 +79,28 @@ _STYLE_INSTRUCTIONS: dict[str, str] = {
     "Architect": (
         "Generate a rich structure: 5-6 categories, 3-4 channels each, emoji-prefixed "
         "category names, themed channel topics, 5-6 roles with theme-appropriate names. "
-        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
-        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
+        "Assign sensible permission integers: Administrator=8, Moderator=11270, "
+        "Member=3072, Guest=1024."
     ),
     "Minimal": (
         "Keep it lean: 3-4 categories max, 2-3 essential channels each, minimal emojis, "
         "3-4 basic roles only (Admin, Moderator, Member, Bot). "
-        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
-        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
+        "Assign sensible permission integers: Administrator=8, Moderator=11270, "
+        "Member=3072, Guest=1024."
     ),
     "Aesthetic": (
         "Go vibe-forward: heavy emoji use in ALL names, expressive channel names "
         "(e.g. ✦ vibe-chat, ꒰🌸꒱ selfies), lifestyle formatting, 4-5 stylized roles "
         "with aesthetic names and pastel hex colors. "
-        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
-        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
+        "Assign sensible permission integers: Administrator=8, Moderator=11270, "
+        "Member=3072, Guest=1024."
     ),
     "Pro": (
         "Use professional naming: NO emojis anywhere, enterprise-style channel names "
         "(e.g. team-updates, resource-library, announcements), clean role names "
         "(Administrator, Moderator, Member, Guest), business-appropriate structure. "
-        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
-        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
+        "Assign sensible permission integers: Administrator=8, Moderator=11270, "
+        "Member=3072, Guest=1024."
     ),
 }
 
@@ -1647,7 +1647,11 @@ class ServerArchitect(commands.Cog):
         name  = role_data.get("name", "Member")
         color = _parse_color(role_data.get("color", "5865F2"))
         hoist = bool(role_data.get("hoist", False))
-        perms = discord.Permissions(role_data.get("permissions", 0))
+        raw_perms = role_data.get("permissions", 0)
+        try:
+            perms = discord.Permissions(int(raw_perms))
+        except (TypeError, ValueError):
+            perms = discord.Permissions(0)
         try:
             role = await guild.create_role(name=name, color=color, hoist=hoist, permissions=perms, reason="Zero: server setup")
             logger.info("Created role: %s (%s)", name, role.id)
