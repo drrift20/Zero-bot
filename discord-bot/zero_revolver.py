@@ -27,26 +27,17 @@ OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
 
 # Curated model lists - verified working models
 OPENROUTER_MODELS = [
-    # Free tier models (good for budget)
+    # Free tier models only (all keys are free)
     "meta/muse-ember-1.1:free",
     "recursive/flint-v1.1:free",
     "scaledown/toolcall:free",
     "liquid/lfm-3-1.7b:free",
     "nvidia/nemotron-3.5-super-vl:free",
-    # Reliable paid models (fast & capable)
-    "google/gemini-4-neon",
-    "google/gemini-4-hydrogen",
-    "google/gemini-4-carbon",
-    "google/gemini-omni-1.2-flash",
-    "google/gemini-omni-1.1-flash",
-    "anthropic/claude-fable-5.2",
-    "anthropic/claude-haiku-5.5",
-    "anthropic/claude-sonnet-5.5",
-    "meta/muse-ember",
-    "openai/gpt-6.2-astra",
-    "openai/gpt-6.2-sol",
-    "openai/gpt-6.1-terra",
-    "openai/gpt-6.1-sol",
+    "google/gemini-2.0-flash-exp:free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "mistralai/mistral-small-3.1-24b-instruct:free",
+    "qwen/qwen-2.5-72b-instruct:free",
+    "deepseek/deepseek-r1:free",
 ]
 
 GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
