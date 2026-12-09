@@ -6,7 +6,7 @@ flask
 certifi
 dnspython
 email_validator
-flask
 flask-sqlalchemy
 gunicorn
 psycopg2-binary
+git+https://github.com/drrift20/REVOLVER-SYSTEM.git

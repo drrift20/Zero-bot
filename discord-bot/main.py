@@ -20,7 +20,7 @@ from flask import Flask
 
 from conversation_manager import ConversationManager
 from db import Database
-from revolver import Revolver
+from zero_revolver import Revolver
 
 # ── Logging ───────────────────────────────────────────────────────────────────
 logging.basicConfig(
