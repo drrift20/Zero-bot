@@ -79,7 +79,7 @@ class Revolver:
     AsyncRevolver wrapper with Zero's provider configuration.
 
     Priority order:
-      1. OpenRouter (multiple models, free + paid)
+      1. OpenRouter (multiple models, free + paid) - requires OPENROUTER_KEY env var
       2. Gemini via GEMINI_KEY_1 / GEMINI_KEY_2
       3. Groq via GROQ_KEY
 
