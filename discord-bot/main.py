@@ -15,7 +15,6 @@ from datetime import datetime, timezone
 from threading import Thread
 
 import discord
-from discord import app_commands
 from discord.ext import commands
 from flask import Flask
 
@@ -48,10 +47,15 @@ def run_flask():
 
 # ── Prefix ────────────────────────────────────────────────────────────────────
 
+PREFIXES = ("$", "zero ")
+
+
 def get_prefix(bot: commands.Bot, message: discord.Message) -> list[str]:
-    """Accept any capitalisation of 'zero ' as a valid prefix."""
-    if message.content[:5].lower() == "zero ":
-        return [message.content[:5]]
+    """Use `$`; 'zero ' still works so old habits do not break."""
+    content = message.content or ""
+    for prefix in PREFIXES:
+        if content[: len(prefix)].lower() == prefix:
+            return [content[: len(prefix)]]
     return []
 
 
@@ -124,23 +128,10 @@ async def on_ready() -> None:
             perms.send_messages if perms else "unknown",
         )
 
-    # Slash commands: per-guild sync is instant (global sync can take an hour).
-    if not getattr(bot, "_slash_synced", False):
-        synced = 0
-        for guild in bot.guilds:
-            try:
-                bot.tree.copy_global_to(guild=guild)
-                await bot.tree.sync(guild=guild)
-                synced += 1
-            except Exception as exc:
-                logger.warning("Slash sync failed for guild %s: %s", guild.id, exc)
-        bot._slash_synced = True  # type: ignore[attr-defined]
-        logger.info("Slash commands synced to %s guild(s)", synced)
-
     await bot.change_presence(
         activity=discord.Activity(
             type=discord.ActivityType.listening,
-            name="zero help",
+            name="$help",
         )
     )
 
@@ -160,35 +151,19 @@ async def _log_incoming(message: discord.Message) -> None:
         return
     if not content:
         logger.warning("Empty message content in #%s — Message Content intent is off in the Developer Portal.", message.channel)
-    elif content[:5].lower() == "zero ":
+    elif content.startswith("$") or content[:5].lower() == "zero ":
         logger.info("Command message seen in #%s: %r", message.channel, content[:120])
 
 
 bot.add_listener(_log_incoming, "on_message")
 
 
-@bot.tree.error
-async def on_app_command_error(
-    interaction: discord.Interaction, error: app_commands.AppCommandError
-) -> None:
-    """Report slash-command failures instead of leaving the user without a reply."""
-    logger.error("Slash command error: %s", error)
-    message = "Something went wrong. Please try again."
-    try:
-        if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
-        else:
-            await interaction.response.send_message(message, ephemeral=True)
-    except Exception:
-        pass
-
-
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
     if isinstance(error, commands.CommandNotFound):
-        await ctx.reply("Unknown command. Try `zero help` for a list of commands.")
+        await ctx.reply("Unknown command. Try `$help` for a list of commands.")
     elif isinstance(error, commands.MissingRequiredArgument):
-        await ctx.reply(f"Missing argument: `{error.param.name}`. Check `zero help`.")
+        await ctx.reply(f"Missing argument: `{error.param.name}`. Check `$help`.")
     elif isinstance(error, commands.MissingPermissions):
         await ctx.reply("You don't have permission to use that command.")
     else:

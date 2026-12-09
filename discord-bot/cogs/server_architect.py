@@ -3,16 +3,16 @@ Server Architect — AI-powered multi-stage server setup system.
 
 Commands
 --------
-zero design [theme] [style]  — Generate and save a server blueprint (draft).
-zero create a server         — Legacy alias; starts the design flow.
-zero preview                 — Show the current saved blueprint.
-zero modify <request>        — AI-edit the blueprint and display a diff.
-zero build                   — Add the blueprint to the server (never removes what exists).
-zero undo                    — Recreate the newest backup (non-destructive).
-zero export / zero import    — Save or load a blueprint as a JSON file.
-zero wipe                    — Destructive full wipe (owner only). Auto-backs up first.
-zero backup [name]           — Manually snapshot the current server structure.
-zero restore                 — List saved backups and restore one.
+$design [theme] [style]  — Generate and save a server blueprint (draft).
+$create a server         — Legacy alias; starts the design flow.
+$preview                 — Show the current saved blueprint.
+$modify <request>        — AI-edit the blueprint and display a diff.
+$build                   — Add the blueprint to the server (never removes what exists).
+$undo                    — Recreate the newest backup (non-destructive).
+$export / $import        — Save or load a blueprint as a JSON file.
+$wipe                    — Destructive full wipe (owner only). Auto-backs up first.
+$backup [name]           — Manually snapshot the current server structure.
+$restore                 — List saved backups and restore one.
 
 Workflow
 --------
@@ -20,8 +20,8 @@ design → (preview / modify as many times as needed) → build
 
 Partial Build Handling
 ----------------------
-If `zero build` is interrupted (e.g. rate limit after 5 of 10 channels), the partial
-IDs are saved to MongoDB and the blueprint stays intact.  On the next `zero build`,
+If `$build` is interrupted (e.g. rate limit after 5 of 10 channels), the partial
+IDs are saved to MongoDB and the blueprint stays intact.  On the next `$build`,
 Zero detects the partial state, offers to clean it up, and retries from scratch using
 the saved blueprint.  The blueprint is ONLY cleared on FULL success.
 
@@ -300,8 +300,8 @@ def _blueprint_summary_embed(theme: str, style: str, categories: list[dict], rol
         description=(
             f"Style: {emoji} **{style}** — {_STYLE_DESCRIPTIONS.get(style, '')}\n\n"
             f"**{len(categories)}** categories · **{total_channels}** channels · **{len(roles)}** roles\n\n"
-            "Use `zero preview` for the full structure, `zero modify <request>` to tweak it, "
-            "or `zero build` to create everything."
+            "Use `$preview` for the full structure, `$modify <request>` to tweak it, "
+            "or `$build` to create everything."
         ),
         color=discord.Color.blurple(),
     )
@@ -314,7 +314,7 @@ def _full_preview_embed(theme: str, style: str, categories: list[dict], roles: l
     emoji = STYLE_EMOJIS.get(style, "🏗️")
     embed = discord.Embed(
         title=f"🏗️ Blueprint Preview — {emoji} **{theme}** ({style})",
-        description="Here's the full planned structure. Use `zero build` to create it.",
+        description="Here's the full planned structure. Use `$build` to create it.",
         color=discord.Color.blurple(),
     )
     tree = _channel_tree(categories)
@@ -455,7 +455,7 @@ class ConfirmBuildView(discord.ui.View):
         if self.message:
             try:
                 await self.message.edit(
-                    content="⏱️ Timed out. Run `zero build` again when you're ready.",
+                    content="⏱️ Timed out. Run `$build` again when you're ready.",
                     embed=None, view=self,
                 )
             except Exception:
@@ -486,7 +486,7 @@ class ConfirmBuildView(discord.ui.View):
             logger.exception("Full build failed unexpectedly: %s", exc)
             try:
                 await progress_msg.edit(
-                    content="⚠️ Something went wrong. Blueprint is still saved — `zero build` to retry.",
+                    content="⚠️ Something went wrong. Blueprint is still saved — `$build` to retry.",
                     embed=None, view=None,
                 )
             except Exception:
@@ -500,14 +500,14 @@ class ConfirmBuildView(discord.ui.View):
             return
         self._disable_all()
         await interaction.response.edit_message(
-            content="Build cancelled. Your blueprint is still saved — `zero build` anytime.",
+            content="Build cancelled. Your blueprint is still saved — `$build` anytime.",
             embed=None, view=self,
         )
         self.stop()
 
 
 class ConfirmWipeView(discord.ui.View):
-    """Shown for `zero wipe` — requires explicit confirmation before destroying everything."""
+    """Shown for `$wipe` — requires explicit confirmation before destroying everything."""
 
     def __init__(self, cog: "ServerArchitect", ctx: commands.Context, has_blueprint: bool) -> None:
         super().__init__(timeout=60)
@@ -670,6 +670,82 @@ class ConfirmRestoreView(discord.ui.View):
         self.stop()
 
 
+class ModifyBlueprintModal(discord.ui.Modal, title="Modify the blueprint"):
+    """Small form so the Modify button needs no command."""
+
+    request = discord.ui.TextInput(
+        label="What should change?",
+        style=discord.TextStyle.paragraph,
+        max_length=500,
+        placeholder="add a music-bot-commands channel to Events",
+    )
+
+    def __init__(self, cog: "ServerArchitect", author_id: int, guild: discord.Guild) -> None:
+        super().__init__()
+        self.cog       = cog
+        self.author_id = author_id
+        self.guild     = guild
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        status = await interaction.response.send_message("🔧 Applying your change…")
+        await self.cog._run_modify(
+            interaction.channel,  # type: ignore[arg-type]
+            self.guild,
+            self.author_id,
+            str(self.request.value),
+            status=status,
+        )
+
+
+class BlueprintActionsView(discord.ui.View):
+    """Preview / Modify / Build buttons attached to a saved blueprint."""
+
+    def __init__(self, cog: "ServerArchitect", author_id: int, guild: discord.Guild) -> None:
+        super().__init__(timeout=600)
+        self.cog       = cog
+        self.author_id = author_id
+        self.guild     = guild
+
+    async def _check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "This isn't your blueprint session.", ephemeral=True
+            )
+            return False
+        return True
+
+    @discord.ui.button(label="Preview", emoji="📐", style=discord.ButtonStyle.secondary)
+    async def preview_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._check(interaction):
+            return
+        embed = await self.cog._preview_embed(self.guild)
+        if embed is None:
+            await interaction.response.send_message(
+                "No blueprint on file. Use `$design <theme>` first.", ephemeral=True
+            )
+            return
+        await interaction.response.send_message(
+            embed=embed, view=BlueprintActionsView(self.cog, self.author_id, self.guild)
+        )
+
+    @discord.ui.button(label="Modify", emoji="✏️", style=discord.ButtonStyle.primary)
+    async def modify_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._check(interaction):
+            return
+        await interaction.response.send_modal(
+            ModifyBlueprintModal(self.cog, self.author_id, self.guild)
+        )
+
+    @discord.ui.button(label="Build", emoji="🔨", style=discord.ButtonStyle.success)
+    async def build_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._check(interaction):
+            return
+        await interaction.response.defer()
+        await self.cog._send_build_prompt(
+            interaction.channel, self.guild, self.author_id  # type: ignore[arg-type]
+        )
+
+
 # ── Cog ───────────────────────────────────────────────────────────────────────
 
 class ServerArchitect(commands.Cog):
@@ -780,7 +856,7 @@ class ServerArchitect(commands.Cog):
 
         embed = help_embed() if help_embed else discord.Embed(
             title="Zero — Command Reference",
-            description="Use `zero help` to list every command.",
+            description="Use `$help` to list every command.",
             color=discord.Color.blurple(),
         )
         owner = guild.owner
@@ -788,7 +864,7 @@ class ServerArchitect(commands.Cog):
             embed.description = (
                 f"{owner.mention} — this is your private Zero channel.\n"
                 "Only you and the members you authorize can see it.\n"
-                "Zero never deletes it, not even during `zero wipe`."
+                "Zero never deletes it, not even during `$wipe`."
             )
         try:
             await channel.send(content=owner.mention if owner else None, embed=embed)
@@ -830,11 +906,7 @@ class ServerArchitect(commands.Cog):
             await self._ensure_control_channel(guild)
         except Exception as exc:
             logger.warning("Control channel setup failed for %s: %s", guild.id, exc)
-        try:
-            self.bot.tree.copy_global_to(guild=guild)
-            await self.bot.tree.sync(guild=guild)
-        except Exception as exc:
-            logger.warning("Slash sync on join failed for %s: %s", guild.id, exc)
+        logger.info("Joined guild %s — private channel ready", guild.id)
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -848,14 +920,14 @@ class ServerArchitect(commands.Cog):
     # COMMAND: design
     # =========================================================================
 
-    @commands.hybrid_command(name="design")
+    @commands.command(name="design")
     @commands.guild_only()
     async def design(self, ctx: commands.Context, *, args: str = "") -> None:
         """
         Generate and save a server blueprint.
-        Usage: `zero design <theme> [style]`
+        Usage: `$design <theme> [style]`
         Styles: Architect (default), Minimal, Aesthetic, Pro
-        Example: `zero design Gaming Minimal`
+        Example: `$design Gaming Minimal`
         """
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can use this command.")
@@ -889,7 +961,7 @@ class ServerArchitect(commands.Cog):
 
         theme, style = _parse_theme_style(args)
         if not theme:
-            await ctx.reply("Please provide a theme, e.g. `zero design Gaming`.")
+            await ctx.reply("Please provide a theme, e.g. `$design Gaming`.")
             return
 
         await self._run_design(ctx.channel, ctx.guild, ctx.author, theme, style)
@@ -899,9 +971,9 @@ class ServerArchitect(commands.Cog):
     @commands.command(name="create")
     @commands.guild_only()
     async def create(self, ctx: commands.Context, *, args: str = "") -> None:
-        """Legacy entry point. `zero create a server` starts the design flow."""
+        """Legacy entry point. `$create a server` starts the design flow."""
         if args.strip() and "server" not in args.lower():
-            await ctx.reply("Try `zero design <theme>` to get started!")
+            await ctx.reply("Try `$design <theme>` to get started!")
             return
         await ctx.invoke(self.design)
 
@@ -909,18 +981,48 @@ class ServerArchitect(commands.Cog):
     # COMMAND: preview
     # =========================================================================
 
-    @commands.hybrid_command(name="preview")
+    @commands.command(name="preview")
     @commands.guild_only()
     async def preview(self, ctx: commands.Context) -> None:
-        """Show the current saved blueprint. Usage: `zero preview`"""
+        """Show the current saved blueprint. Usage: `$preview`"""
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can view the blueprint.")
             return
 
+        embed = await self._preview_embed(ctx.guild)
+        if embed is None:
+            await ctx.reply("No blueprint on file. Use `$design <theme>` to create one.")
+            return
+        await ctx.reply(embed=embed, view=BlueprintActionsView(self, ctx.author.id, ctx.guild))
+
+    # =========================================================================
+    # COMMAND: modify
+    # =========================================================================
+
+    @commands.command(name="modify")
+    @commands.guild_only()
+    async def modify(self, ctx: commands.Context, *, request: str) -> None:
+        """
+        AI-edit the current blueprint and show a diff.
+        Usage: `$modify add a music-bot-commands channel to Events`
+        """
+        if not await self._is_allowed(ctx):
+            await ctx.reply("Only the **server owner** (or an authorized user) can modify the blueprint.")
+            return
+
         blueprint = await self.bot.db.get_blueprint(ctx.guild.id)
         if not blueprint:
-            await ctx.reply("No blueprint on file. Use `zero design <theme>` to create one.")
+            await ctx.reply("No blueprint on file. Use `$design <theme>` first.")
             return
+
+        status = await ctx.reply(f"🔧 Applying change: *\"{request}\"*…")
+        await self._run_modify(ctx.channel, ctx.guild, ctx.author.id, request, status=status)
+
+    async def _preview_embed(self, guild: discord.Guild) -> discord.Embed | None:
+        """Build the full preview embed for the saved blueprint."""
+        blueprint = await self.bot.db.get_blueprint(guild.id)
+        if not blueprint:
+            return None
 
         theme       = blueprint["theme"]
         style       = blueprint.get("style", "Architect")
@@ -931,33 +1033,35 @@ class ServerArchitect(commands.Cog):
 
         embed = _full_preview_embed(theme, style, categories, roles)
         if designed_by and designed_at:
-            member = ctx.guild.get_member(designed_by)
+            member = guild.get_member(designed_by)
             name   = member.display_name if member else f"User {designed_by}"
             date   = designed_at.strftime("%b %d, %Y") if isinstance(designed_at, datetime) else "unknown"
-            embed.set_footer(text=f"Designed by {name} on {date} · `zero build` to apply · `zero modify` to adjust")
-        await ctx.reply(embed=embed)
+            embed.set_footer(text=f"Designed by {name} on {date} · `$build` to apply · `$modify` to adjust")
+        return embed
 
-    # =========================================================================
-    # COMMAND: modify
-    # =========================================================================
+    async def _run_modify(
+        self,
+        channel: discord.abc.Messageable,
+        guild: discord.Guild,
+        author_id: int,
+        request: str,
+        status: discord.Message | discord.InteractionMessage | None = None,
+    ) -> None:
+        """Apply an AI edit to the saved blueprint and show the diff.
 
-    @commands.hybrid_command(name="modify")
-    @commands.guild_only()
-    async def modify(self, ctx: commands.Context, *, request: str) -> None:
+        Shared by the `$modify` command and the Modify button (modal).
         """
-        AI-edit the current blueprint and show a diff.
-        Usage: `zero modify add a music-bot-commands channel to Events`
-        """
-        if not await self._is_allowed(ctx):
-            await ctx.reply("Only the **server owner** (or an authorized user) can modify the blueprint.")
-            return
-
-        blueprint = await self.bot.db.get_blueprint(ctx.guild.id)
+        blueprint = await self.bot.db.get_blueprint(guild.id)
         if not blueprint:
-            await ctx.reply("No blueprint on file. Use `zero design <theme>` first.")
+            reply = "No blueprint on file. Use `$design <theme>` first."
+            if status is not None:
+                await status.edit(content=reply)
+            else:
+                await channel.send(reply)
             return
 
-        thinking = await ctx.reply(f"🔧 Applying change: *\"{request}\"*…")
+        if status is None:
+            status = await channel.send(f"🔧 Applying change: *\"{request}\"*…")
 
         try:
             current_json = json.dumps({
@@ -974,7 +1078,7 @@ class ServerArchitect(commands.Cog):
             new_roles = updated["roles"] or blueprint["roles"]
         except Exception as exc:
             logger.exception("Blueprint modification failed: %s", exc)
-            await thinking.edit(content="⚠️ Couldn't apply that change. Try rephrasing and retry.")
+            await status.edit(content="⚠️ Couldn't apply that change. Try rephrasing and retry.")
             return
 
         diff = _compute_diff(
@@ -983,8 +1087,8 @@ class ServerArchitect(commands.Cog):
         )
 
         await self.bot.db.save_blueprint(
-            ctx.guild.id,
-            ctx.author.id,
+            guild.id,
+            author_id,
             blueprint["theme"],
             blueprint.get("style", "Architect"),
             new_cats,
@@ -1001,36 +1105,50 @@ class ServerArchitect(commands.Cog):
             value=(diff[:1020] + "…") if len(diff) > 1020 else diff,
             inline=False,
         )
-        embed.set_footer(text="`zero preview` for full structure · `zero build` to apply · `zero modify` for more changes")
-        await thinking.edit(content=None, embed=embed)
+        embed.set_footer(text="Use the buttons below · `$build` to apply · `$modify` for more changes")
+        await status.edit(content=None, embed=embed, view=BlueprintActionsView(self, author_id, guild))
 
     # =========================================================================
     # COMMAND: build
     # =========================================================================
 
-    @commands.hybrid_command(name="build")
+    @commands.command(name="build")
     @commands.guild_only()
     async def build(self, ctx: commands.Context) -> None:
         """
         Add the current blueprint to the server.
         Nothing that already exists is deleted — channels and roles with the
         same name are skipped, so a build can be repeated safely.
-        Usage: `zero build`
+        Usage: `$build`
         """
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can build.")
             return
 
-        missing = self._missing_perms(ctx.guild)
+        await self._send_build_prompt(ctx.channel, ctx.guild, ctx.author.id)
+
+    async def _send_build_prompt(
+        self,
+        channel: discord.abc.Messageable,
+        guild: discord.Guild,
+        author_id: int,
+    ) -> None:
+        """Post the preview and the Confirm build view.
+
+        Shared by the `$build` command and the Build button.
+        """
+        missing = self._missing_perms(guild)
         if missing:
-            await ctx.reply(f"I need the {' and '.join(f'**{p}**' for p in missing)} permission(s) to build.")
+            await channel.send(
+                f"I need the {' and '.join(f'**{p}**' for p in missing)} permission(s) to build."
+            )
             return
 
-        blueprint = await self.bot.db.get_blueprint(ctx.guild.id)
+        blueprint = await self.bot.db.get_blueprint(guild.id)
         if not blueprint:
-            await ctx.reply(
+            await channel.send(
                 "No blueprint saved yet.\n"
-                "Use `zero design <theme>` to design one, then come back here to build it."
+                "Use `$design <theme>` to design one, then build it."
             )
             return
 
@@ -1039,7 +1157,7 @@ class ServerArchitect(commands.Cog):
         categories = blueprint["categories"]
         roles      = blueprint["roles"]
 
-        config     = await self.bot.db.get_guild_config(ctx.guild.id)
+        config     = await self.bot.db.get_guild_config(guild.id)
         prior_run  = bool(config and config.get("architect_run"))
         is_partial = bool(config and config.get("partial_build", False))
 
@@ -1059,26 +1177,26 @@ class ServerArchitect(commands.Cog):
         embed = _full_preview_embed(theme, style, categories, roles)
         embed.title       = f"🔨 Ready to Build — **{theme}** ({style})"
         embed.description = note
-        view  = ConfirmBuildView(self, ctx.author.id, ctx.guild, theme, style, categories, roles)
+        view  = ConfirmBuildView(self, author_id, guild, theme, style, categories, roles)
 
-        msg = await ctx.send(embed=embed, view=view)
+        msg = await channel.send(embed=embed, view=view)
         view.message = msg
 
     # =========================================================================
     # COMMAND: wipe  (owner only)
     # =========================================================================
 
-    @commands.hybrid_command(name="wipe")
+    @commands.command(name="wipe")
     @commands.guild_only()
     async def wipe(self, ctx: commands.Context) -> None:
         """
         Destructive full server wipe — owner only.
         Deletes ALL channels, categories, and roles (including manually created ones).
         An automatic backup is saved before anything is deleted.
-        Usage: `zero wipe`
+        Usage: `$wipe`
         """
         if ctx.author.id != ctx.guild.owner_id:
-            await ctx.reply("Only the **server owner** can run `zero wipe`.")
+            await ctx.reply("Only the **server owner** can run `$wipe`.")
             return
 
         missing = self._missing_perms(ctx.guild)
@@ -1099,7 +1217,7 @@ class ServerArchitect(commands.Cog):
                 f"**{cat_c}** categories, and **{role_c}** roles.\n\n"
                 "⚠️ This includes **everything** — not just what Zero made.\n\n"
                 "✅ A full backup will be saved automatically before anything is deleted."
-                + (f"\n\n📐 Your **{blueprint['theme']}** blueprint is saved — `zero build` after to recreate your server." if has_bp else "")
+                + (f"\n\n📐 Your **{blueprint['theme']}** blueprint is saved — `$build` after to recreate your server." if has_bp else "")
             ),
             color=discord.Color.red(),
         )
@@ -1111,12 +1229,12 @@ class ServerArchitect(commands.Cog):
     # COMMAND: backup
     # =========================================================================
 
-    @commands.hybrid_command(name="backup")
+    @commands.command(name="backup")
     @commands.guild_only()
     async def backup(self, ctx: commands.Context, *, name: str = "") -> None:
         """
         Manually snapshot the current server structure.
-        Usage: `zero backup` or `zero backup Before the big redesign`
+        Usage: `$backup` or `$backup Before the big redesign`
         """
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can create backups.")
@@ -1151,20 +1269,20 @@ class ServerArchitect(commands.Cog):
             inline=False,
         )
         if backup_id:
-            embed.set_footer(text=f"ID: {backup_id} · Use `zero restore` to restore anytime")
+            embed.set_footer(text=f"ID: {backup_id} · Use `$restore` to restore anytime")
         await thinking.edit(content=None, embed=embed)
 
     # =========================================================================
     # COMMAND: restore  (owner only)
     # =========================================================================
 
-    @commands.hybrid_command(name="restore")
+    @commands.command(name="restore")
     @commands.guild_only()
     async def restore(self, ctx: commands.Context) -> None:
         """
         List saved backups and restore one. Non-destructive: recreates missing
         channels/roles without deleting existing content.
-        Owner only. Usage: `zero restore`
+        Owner only. Usage: `$restore`
         """
         if ctx.author.id != ctx.guild.owner_id:
             await ctx.reply("Only the **server owner** can restore from a backup.")
@@ -1174,8 +1292,8 @@ class ServerArchitect(commands.Cog):
         if not backups:
             await ctx.reply(
                 "No backups found.\n"
-                "Use `zero backup` to save one. Backups are also created automatically "
-                "before `zero build` replacements and `zero wipe`."
+                "Use `$backup` to save one. Backups are also created automatically "
+                "before `$build` replacements and `$wipe`."
             )
             return
 
@@ -1206,12 +1324,12 @@ class ServerArchitect(commands.Cog):
     # COMMAND: undo
     # =========================================================================
 
-    @commands.hybrid_command(name="undo")
+    @commands.command(name="undo")
     @commands.guild_only()
     async def undo(self, ctx: commands.Context) -> None:
         """
         Put back the newest backup (auto or manual). Non-destructive.
-        Usage: `zero undo`
+        Usage: `$undo`
         """
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can undo.")
@@ -1222,7 +1340,7 @@ class ServerArchitect(commands.Cog):
         backups = await self.bot.db.list_backups(ctx.guild.id)
         if not backups:
             await ctx.reply(
-                "No backups found. Use `zero backup` before big changes."
+                "No backups found. Use `$backup` before big changes."
             )
             return
 
@@ -1232,7 +1350,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: export / import
     # =========================================================================
 
-    @commands.hybrid_command(name="export")
+    @commands.command(name="export")
     @commands.guild_only()
     async def export_blueprint(self, ctx: commands.Context) -> None:
         """Download the saved blueprint as a JSON file."""
@@ -1242,7 +1360,7 @@ class ServerArchitect(commands.Cog):
 
         blueprint = await self.bot.db.get_blueprint(ctx.guild.id)
         if not blueprint:
-            await ctx.reply("No blueprint on file. Use `zero design <theme>` first.")
+            await ctx.reply("No blueprint on file. Use `$design <theme>` first.")
             return
 
         payload = {
@@ -1262,12 +1380,12 @@ class ServerArchitect(commands.Cog):
             ),
         )
 
-    @commands.hybrid_command(name="import")
+    @commands.command(name="import")
     @commands.guild_only()
     async def import_blueprint(
         self, ctx: commands.Context, attachment: discord.Attachment
     ) -> None:
-        """Load a blueprint from a JSON file. Usage: `zero import` + attach the file."""
+        """Load a blueprint from a JSON file. Usage: `$import` + attach the file."""
         if not await self._is_allowed(ctx):
             await ctx.reply("Only the **server owner** (or an authorized user) can import.")
             return
@@ -1383,7 +1501,12 @@ class ServerArchitect(commands.Cog):
 
         await self.bot.db.save_blueprint(guild.id, author.id, theme, style, categories, roles)
         embed = _blueprint_summary_embed(theme, style, categories, roles)
-        await thinking.edit(content=None, embed=embed)
+        embed.description = (embed.description or "") + "\n\nUse the buttons below, or `$preview` · `$modify` · `$build`."
+        await thinking.edit(
+            content=None,
+            embed=embed,
+            view=BlueprintActionsView(self, author.id, guild),
+        )
 
     # =========================================================================
     # Core: _execute_full_build
@@ -1414,7 +1537,7 @@ class ServerArchitect(commands.Cog):
 
         role_failures + cat_failures > 0   → partial build.
           - mark_architect_run(partial=True)   ← IDs of what WAS created saved
-          - blueprint is NOT cleared           ← user can retry with `zero build`
+          - blueprint is NOT cleared           ← user can retry with `$build`
           - show partial summary with counts
         """
         total_roles    = len(roles)
@@ -1510,7 +1633,7 @@ class ServerArchitect(commands.Cog):
         )
 
         if is_partial:
-            # Blueprint stays intact — user retries with `zero build`
+            # Blueprint stays intact — user retries with `$build`
             embed = discord.Embed(
                 title="⚠️ Partial Build",
                 description=(
@@ -1523,7 +1646,7 @@ class ServerArchitect(commands.Cog):
                     f"{len(created_channel_ids)} channels · "
                     f"{len(created_role_ids)}/{total_roles} roles\n\n"
                     f"Your **{theme}** blueprint is still saved. "
-                    f"Run `zero build` again — Zero will clean up the partial structure "
+                    f"Run `$build` again — Zero will clean up the partial structure "
                     f"and rebuild from scratch."
                 ),
                 color=discord.Color.orange(),
@@ -1672,15 +1795,15 @@ class ServerArchitect(commands.Cog):
                 "All channels, categories, and roles have been removed.\n\n"
                 "✅ Full backup saved automatically."
                 + (
-                    "\n\nYour blueprint is still saved — run `zero build` to rebuild your server!"
+                    "\n\nYour blueprint is still saved — run `$build` to rebuild your server!"
                     if has_blueprint else
-                    "\n\nUse `zero design <theme>` to plan a new structure, then `zero build` to create it."
+                    "\n\nUse `$design <theme>` to plan a new structure, then `$build` to create it."
                 )
             ),
             color=discord.Color.blurple(),
         )
         if backup_id:
-            embed.set_footer(text=f"Backup ID: {backup_id} · Use `zero restore` to recover at any time")
+            embed.set_footer(text=f"Backup ID: {backup_id} · Use `$restore` to recover at any time")
 
         # Try to edit progress message, fall back to sending in channel
         try:
@@ -2075,7 +2198,7 @@ class ServerArchitect(commands.Cog):
                 title="🎉 Your server is all set!",
                 description=(
                     "Understood — no Yua for now! Your server structure is live and ready.\n\n"
-                    "If you change your mind, `zero setup Yua` and I'll set her up. "
+                    "If you change your mind, `$setup Yua` and I'll set her up. "
                     "Good luck with your community! 🚀"
                 ),
                 color=discord.Color.blurple(),
@@ -2118,7 +2241,7 @@ class ServerArchitect(commands.Cog):
                 "Yua will make your server come alive!\n\n"
                 "1. Find **Yua** on top.gg or ask the Yua community for the invite link.\n"
                 "2. Invite her with the standard bot invite.\n"
-                "3. Run `zero setup Yua` — I'll create a `#yua-chat` channel for her.\n\n"
+                "3. Run `$setup Yua` — I'll create a `#yua-chat` channel for her.\n\n"
                 "Your community is going to love her. 🎉"
             ),
             color=discord.Color.green(),

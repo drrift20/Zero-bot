@@ -3,10 +3,8 @@ General cog — utility commands available to everyone.
 
 Commands
 --------
-zero ping    — Latency check.
-zero help    — Full command reference embed.
-
-Every command here also works as a slash command (/ping, /help).
+All commands use the `$` prefix, e.g. `$ping` and `$help`.
+The saved-blueprint flow (preview, modify, build) also has buttons.
 """
 
 import logging
@@ -21,15 +19,15 @@ def help_embed() -> discord.Embed:
     """Build the command reference embed (also used by the private channel)."""
     embed = discord.Embed(
         title="Zero — Command Reference",
-        description="Use `zero <command>` or the slash commands (`/design`, `/build` …).",
+        description="Use `$<command>` — for example `$design`, `$preview`, `$build`.",
         color=discord.Color.blurple(),
     )
 
     embed.add_field(
         name="⚙️ Utility",
         value=(
-            "`zero ping` — Latency check.\n"
-            "`zero help` — Show this message."
+            "`$ping` — Latency check.\n"
+            "`$help` — Show this message."
         ),
         inline=False,
     )
@@ -37,14 +35,14 @@ def help_embed() -> discord.Embed:
     embed.add_field(
         name="🏗️ Server Builder  *(owner or authorized)*",
         value=(
-            "`zero design <theme> [style]` — Generate and save a blueprint.\n"
+            "`$design <theme> [style]` — Generate and save a blueprint.\n"
             "  Styles: `Architect` (default) · `Minimal` · `Aesthetic` · `Pro`\n"
-            "`zero preview` — Show the current saved blueprint.\n"
-            "`zero modify <request>` — AI-edit the blueprint and show a diff.\n"
-            "`zero build` — Add the blueprint to the server (keeps what exists).\n"
-            "`zero export` — Download the blueprint as a `.json` file.\n"
-            "`zero import` — Load a blueprint from a `.json` file.\n"
-            "`zero create a server` — Legacy alias for `zero design`."
+            "`$preview` — Show the current saved blueprint.\n"
+            "`$modify <request>` — AI-edit the blueprint and show a diff.\n"
+            "`$build` — Add the blueprint to the server (keeps what exists).\n"
+            "`$export` — Download the blueprint as a `.json` file.\n"
+            "`$import` — Load a blueprint from a `.json` file.\n"
+            "`$create a server` — Legacy alias for `$design`."
         ),
         inline=False,
     )
@@ -52,7 +50,7 @@ def help_embed() -> discord.Embed:
     embed.add_field(
         name="💣 Destructive  *(owner only)*",
         value=(
-            "`zero wipe` — Wipe **all** channels, categories, and roles.\n"
+            "`$wipe` — Wipe **all** channels, categories, and roles.\n"
             "  *(Auto-backup saved first. The private Zero channel stays.)*"
         ),
         inline=False,
@@ -61,9 +59,9 @@ def help_embed() -> discord.Embed:
     embed.add_field(
         name="🗄️ Backup & Restore  *(owner or authorized / owner only)*",
         value=(
-            "`zero backup [name]` — Snapshot the current server structure.\n"
-            "`zero undo` — Put back the previous structure from the latest backup.\n"
-            "`zero restore` — List backups and recreate one (non-destructive)."
+            "`$backup [name]` — Snapshot the current server structure.\n"
+            "`$undo` — Put back the previous structure from the latest backup.\n"
+            "`$restore` — List backups and recreate one (non-destructive)."
         ),
         inline=False,
     )
@@ -71,7 +69,7 @@ def help_embed() -> discord.Embed:
     embed.add_field(
         name="🤖 Bot Integrator  *(Manage Channels required)*",
         value=(
-            "`zero setup <bot>` — Create dedicated channels for a bot.\n"
+            "`$setup <bot>` — Create dedicated channels for a bot.\n"
             "`Zero, I added <bot>` — Auto-detected; channels created instantly."
         ),
         inline=False,
@@ -80,10 +78,10 @@ def help_embed() -> discord.Embed:
     embed.add_field(
         name="🔑 Authorization  *(owner only)*",
         value=(
-            "`zero authorize @user/role` — Grant Zero command access.\n"
-            "`zero deauthorize @user/role` — Revoke access.\n"
-            "`zero authorized` — List authorized users & roles.\n"
-            "`zero bots` — List all bots Zero has integrated."
+            "`$authorize @user/role` — Grant Zero command access.\n"
+            "`$deauthorize @user/role` — Revoke access.\n"
+            "`$authorized` — List authorized users & roles.\n"
+            "`$bots` — List all bots Zero has integrated."
         ),
         inline=False,
     )
@@ -100,7 +98,7 @@ class General(commands.Cog):
 
     # ── ping ──────────────────────────────────────────────────────────────────
 
-    @commands.hybrid_command(name="ping")
+    @commands.command(name="ping")
     async def ping(self, ctx: commands.Context) -> None:
         """Quick latency check."""
         latency_ms = round(self.bot.latency * 1000)
@@ -108,7 +106,7 @@ class General(commands.Cog):
 
     # ── help ──────────────────────────────────────────────────────────────────
 
-    @commands.hybrid_command(name="help")
+    @commands.command(name="help")
     async def help_command(self, ctx: commands.Context) -> None:
         """Full command reference embed."""
         await ctx.reply(embed=help_embed())
