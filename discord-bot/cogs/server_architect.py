@@ -180,16 +180,47 @@ def _extract_json(text: str) -> str:
                     return s[start:i+1]
         return None
 
-    # Try object first, then array
-    result = find_balanced(text, "{", "}")
-    if result:
-        return result
-    result = find_balanced(text, "[", "]")
-    if result:
-        return result
+    # Take whichever comes first in the text: array or object.
+    obj_i = text.find("{")
+    arr_i = text.find("[")
+    order = [("[", "]"), ("{", "}")] if arr_i != -1 and (obj_i == -1 or arr_i < obj_i) else [("{", "}"), ("[", "]")]
+    for open_char, close_char in order:
+        result = find_balanced(text, open_char, close_char)
+        if result:
+            return result
 
     # Last resort: return stripped text
     return text
+
+
+def _normalize_blueprint(data) -> dict:
+    """Accept the shapes an LLM returns and give back {categories, roles}.
+
+    Models sometimes answer with a bare array of categories, or wrap the
+    blueprint in another object.  Without this, `data.get(...)` fails on a list.
+    """
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict) and ("categories" in item or "roles" in item):
+                return _normalize_blueprint(item)
+        cats = [x for x in data if isinstance(x, dict) and "channels" in x]
+        return {"categories": cats, "roles": []}
+
+    if not isinstance(data, dict):
+        return {"categories": [], "roles": []}
+
+    if "categories" in data or "roles" in data:
+        cats = data.get("categories") or []
+        roles = data.get("roles") or []
+        cats = [c for c in cats if isinstance(c, dict) and c.get("name")]
+        roles = [r for r in roles if isinstance(r, dict) and r.get("name")]
+        return {"categories": cats, "roles": roles}
+
+    for key in ("blueprint", "server", "structure", "data", "result"):
+        if key in data:
+            return _normalize_blueprint(data[key])
+
+    return {"categories": [], "roles": []}
 
 
 def _positive(text: str) -> bool:
@@ -431,7 +462,7 @@ class ConfirmBuildView(discord.ui.View):
                 is_partial_retry=self.is_partial_retry,
             )
         except Exception as exc:
-            logger.error("Full build failed unexpectedly: %s", exc)
+            logger.exception("Full build failed unexpectedly: %s", exc)
             try:
                 await progress_msg.edit(
                     content="⚠️ Something went wrong. Blueprint is still saved — `zero build` to retry.",
@@ -769,11 +800,11 @@ class ServerArchitect(commands.Cog):
                 f'Modification request: "{request}"\n\nReturn the complete updated blueprint.'
             )
             raw     = await self.bot.revolver.generate(prompt=prompt, system_prompt=_MODIFY_SYSTEM)
-            updated = json.loads(_extract_json(raw))
-            new_cats  = updated.get("categories", blueprint["categories"])
-            new_roles = updated.get("roles",      blueprint["roles"])
+            updated = _normalize_blueprint(json.loads(_extract_json(raw)))
+            new_cats  = updated["categories"] or blueprint["categories"]
+            new_roles = updated["roles"] or blueprint["roles"]
         except Exception as exc:
-            logger.error("Blueprint modification failed: %s", exc)
+            logger.exception("Blueprint modification failed: %s", exc)
             await thinking.edit(content="⚠️ Couldn't apply that change. Try rephrasing and retry.")
             return
 
@@ -1086,11 +1117,11 @@ class ServerArchitect(commands.Cog):
                 prompt=f'Server theme: "{theme}". Generate the full structure.',
                 system_prompt=_structure_system(style),
             )
-            data       = json.loads(_extract_json(raw))
-            categories = data.get("categories", [])
-            roles      = data.get("roles", [])
+            data       = _normalize_blueprint(json.loads(_extract_json(raw)))
+            categories = data["categories"]
+            roles      = data["roles"]
         except Exception as exc:
-            logger.error("Blueprint generation failed: %s", exc)
+            logger.exception("Blueprint generation failed: %s", exc)
             await thinking.edit(content="⚠️ Trouble generating a blueprint. Please try again.")
             return
 
@@ -1138,6 +1169,13 @@ class ServerArchitect(commands.Cog):
         total_cats     = len(categories)
         total_channels = sum(len(c.get("channels", [])) for c in categories)
 
+        async def safe_edit(content: str | None = None, embed: discord.Embed | None = None, view=None) -> None:
+            """Edit the progress message; ignore 403/404 so a lost channel cannot kill the build."""
+            try:
+                await progress_msg.edit(content=content, embed=embed, view=view)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                logger.warning("Build progress edit skipped: %s", exc)
+
         def _progress(cats_done: int, chs_done: int, roles_done: int) -> str:
             return (
                 f"🔨 Building **{theme}** ({style})…\n"
@@ -1150,7 +1188,7 @@ class ServerArchitect(commands.Cog):
         if needs_reset:
             if not is_partial_retry:
                 # Full prior build → capture and back up before destroying
-                await progress_msg.edit(content="📸 Saving auto-backup before replacing…")
+                await safe_edit(content="📸 Saving auto-backup before replacing…")
                 snap_data  = await self._capture_server_snapshot(guild)
                 cfg        = await self.bot.db.get_guild_config(guild.id)
                 old_theme  = cfg.get("theme", "previous setup") if cfg else "previous setup"
@@ -1162,7 +1200,7 @@ class ServerArchitect(commands.Cog):
                     snap_data,
                 )
 
-            await progress_msg.edit(content="🗑️ Removing previous Zero-created structure…")
+            await safe_edit(content="🗑️ Removing previous Zero-created structure…")
             old_snap = await self.bot.db.get_architect_snapshot(guild.id)
             if old_snap:
                 await self._delete_snapshot(guild, old_snap)
@@ -1171,7 +1209,7 @@ class ServerArchitect(commands.Cog):
         created_role_ids: list[int] = []
         role_failures = 0
         for i, role_data in enumerate(roles):
-            await progress_msg.edit(content=_progress(0, 0, i))
+            await safe_edit(content=_progress(0, 0, i))
             role_id = await self._create_role(guild, role_data)
             if role_id:
                 created_role_ids.append(role_id)
@@ -1188,7 +1226,7 @@ class ServerArchitect(commands.Cog):
         skipped_channels: list[str] = []
 
         for i, cat_data in enumerate(categories):
-            await progress_msg.edit(content=_progress(i, channels_done, len(created_role_ids)))
+            await safe_edit(content=_progress(i, channels_done, len(created_role_ids)))
             cat_id, ch_ids, ch_failures, skipped = await self._create_category_with_channels(guild, cat_data)
             if cat_id:
                 created_category_ids.append(cat_id)
@@ -1240,7 +1278,7 @@ class ServerArchitect(commands.Cog):
                     value=skipped_str,
                     inline=False,
                 )
-            await progress_msg.edit(content=None, embed=embed, view=None)
+            await safe_edit(content=None, embed=embed, view=None)
             return
 
         # ── Step 5: Full success ───────────────────────────────────────────
@@ -1279,7 +1317,7 @@ class ServerArchitect(commands.Cog):
                 rnames = rnames[:1017] + "…"
             embed.add_field(name="🎭 Roles", value=rnames, inline=False)
         embed.set_footer(text=f"Style: {style} · Generated by Zero × Revolver LLM · Saved to MongoDB")
-        await progress_msg.edit(content=None, embed=embed, view=None)
+        await safe_edit(content=None, embed=embed, view=None)
 
         # Yua pitch — only on full success
         self.conv.start(
@@ -1793,6 +1831,11 @@ class ServerArchitect(commands.Cog):
         try:
             raw  = await self.bot.revolver.generate(prompt=f'Discord server theme: "{theme}"', system_prompt=_BOTS_SYSTEM)
             bots = json.loads(_extract_json(raw))
+            if isinstance(bots, dict):
+                bots = next((v for v in bots.values() if isinstance(v, list)), [])
+            if not isinstance(bots, list):
+                bots = []
+            bots = [b for b in bots if isinstance(b, dict)]
         except Exception:
             bots = []
 

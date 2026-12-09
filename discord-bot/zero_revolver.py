@@ -25,18 +25,24 @@ logger = logging.getLogger(__name__)
 # Default is empty; the key should be provided via environment at runtime
 OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
 
-# Curated model lists - verified working models
+# Curated model lists - verified working models (checked 2026-12-09)
 OPENROUTER_MODELS = [
     # Free tier models only (real, verified free models)
-    "google/gemini-2.0-flash-exp:free",
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "mistralai/mistral-small-3.1-24b-instruct:free",
-    "qwen/qwen-2.5-72b-instruct:free",
-    "deepseek/deepseek-r1:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-31b-it:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
 ]
 
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
-GROQ_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+# Gemini 2.x model IDs are retired for new projects; use the 3.x IDs.
+GEMINI_MODELS = [
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+]
+GROQ_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 
 
 class ZeroRevolver(AsyncRevolver):
