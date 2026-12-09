@@ -78,21 +78,29 @@ _STYLE_DESCRIPTIONS: dict[str, str] = {
 _STYLE_INSTRUCTIONS: dict[str, str] = {
     "Architect": (
         "Generate a rich structure: 5-6 categories, 3-4 channels each, emoji-prefixed "
-        "category names, themed channel topics, 5-6 roles with theme-appropriate names."
+        "category names, themed channel topics, 5-6 roles with theme-appropriate names. "
+        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
+        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
     ),
     "Minimal": (
         "Keep it lean: 3-4 categories max, 2-3 essential channels each, minimal emojis, "
-        "3-4 basic roles only (Admin, Moderator, Member, Bot)."
+        "3-4 basic roles only (Admin, Moderator, Member, Bot). "
+        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
+        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
     ),
     "Aesthetic": (
         "Go vibe-forward: heavy emoji use in ALL names, expressive channel names "
         "(e.g. ✦ vibe-chat, ꒰🌸꒱ selfies), lifestyle formatting, 4-5 stylized roles "
-        "with aesthetic names and pastel hex colors."
+        "with aesthetic names and pastel hex colors. "
+        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
+        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
     ),
     "Pro": (
         "Use professional naming: NO emojis anywhere, enterprise-style channel names "
         "(e.g. team-updates, resource-library, announcements), clean role names "
-        "(Administrator, Moderator, Member, Guest), business-appropriate structure."
+        "(Administrator, Moderator, Member, Guest), business-appropriate structure. "
+        "Assign sensible permission integers: Administrator=8, Moderator=11227... "
+        "(kick/ban/manage messages), Member=2048+... (send/view), Guest=1024 (read-only view)."
     ),
 }
 
@@ -106,7 +114,7 @@ def _structure_system(style: str) -> str:
         "Return ONLY valid JSON — no markdown fences, no explanation. "
         "Use this exact schema:\n"
         '{"categories":[{"name":"<category name>","channels":[{"name":"<channel-name>","type":"text|voice"}]}],'
-        '"roles":[{"name":"<Role Name>","color":"<6-digit hex no #>","hoist":true}]}\n'
+        '"roles":[{"name":"<Role Name>","color":"<6-digit hex no #>","hoist":true,"permissions":"<int>"}]}\n'
         f"Style instruction: {instruction}\n"
         "Always include an Info/Rules category and a Bot-Commands category. "
         "Tailor ALL content to the given theme."
@@ -119,7 +127,7 @@ _MODIFY_SYSTEM = (
     "Return ONLY the COMPLETE updated blueprint as valid JSON — no markdown, no explanation. "
     "Apply the change precisely and minimally, preserving everything else. "
     'Schema: {"categories":[{"name":"...","channels":[{"name":"...","type":"text|voice"}]}],'
-    '"roles":[{"name":"...","color":"...","hoist":true}]}'
+    '"roles":[{"name":"...","color":"...","hoist":true,"permissions":"<int>"}]}'
 )
 
 _BOTS_SYSTEM = (
@@ -1639,8 +1647,9 @@ class ServerArchitect(commands.Cog):
         name  = role_data.get("name", "Member")
         color = _parse_color(role_data.get("color", "5865F2"))
         hoist = bool(role_data.get("hoist", False))
+        perms = discord.Permissions(role_data.get("permissions", 0))
         try:
-            role = await guild.create_role(name=name, color=color, hoist=hoist, reason="Zero: server setup")
+            role = await guild.create_role(name=name, color=color, hoist=hoist, permissions=perms, reason="Zero: server setup")
             logger.info("Created role: %s (%s)", name, role.id)
             return role.id
         except discord.Forbidden:
@@ -1651,7 +1660,7 @@ class ServerArchitect(commands.Cog):
                 logger.warning("Rate limited on role %s — retrying in 2s", name)
                 await asyncio.sleep(2)
                 try:
-                    role = await guild.create_role(name=name, color=color, hoist=hoist, reason="Zero: server setup")
+                    role = await guild.create_role(name=name, color=color, hoist=hoist, permissions=perms, reason="Zero: server setup")
                     return role.id
                 except Exception as re:
                     logger.error("Role retry failed for %s: %s", name, re)
