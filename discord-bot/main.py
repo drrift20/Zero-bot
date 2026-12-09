@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from threading import Thread
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 from flask import Flask
 
@@ -123,6 +124,19 @@ async def on_ready() -> None:
             perms.send_messages if perms else "unknown",
         )
 
+    # Slash commands: per-guild sync is instant (global sync can take an hour).
+    if not getattr(bot, "_slash_synced", False):
+        synced = 0
+        for guild in bot.guilds:
+            try:
+                bot.tree.copy_global_to(guild=guild)
+                await bot.tree.sync(guild=guild)
+                synced += 1
+            except Exception as exc:
+                logger.warning("Slash sync failed for guild %s: %s", guild.id, exc)
+        bot._slash_synced = True  # type: ignore[attr-defined]
+        logger.info("Slash commands synced to %s guild(s)", synced)
+
     await bot.change_presence(
         activity=discord.Activity(
             type=discord.ActivityType.listening,
@@ -151,6 +165,22 @@ async def _log_incoming(message: discord.Message) -> None:
 
 
 bot.add_listener(_log_incoming, "on_message")
+
+
+@bot.tree.error
+async def on_app_command_error(
+    interaction: discord.Interaction, error: app_commands.AppCommandError
+) -> None:
+    """Report slash-command failures instead of leaving the user without a reply."""
+    logger.error("Slash command error: %s", error)
+    message = "Something went wrong. Please try again."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except Exception:
+        pass
 
 
 @bot.event

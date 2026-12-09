@@ -190,6 +190,18 @@ class Database:
             },
         )
 
+    # ── Private control channel ───────────────────────────────────────────────
+
+    async def get_control_channel_id(self, guild_id: int) -> int | None:
+        """ID of the private Zero channel, or None if it was never created."""
+        config = await self.get_guild_config(guild_id)
+        if not config:
+            return None
+        return config.get("control_channel_id")
+
+    async def set_control_channel_id(self, guild_id: int, channel_id: int) -> None:
+        await self.upsert_guild_config(guild_id, control_channel_id=channel_id)
+
     # ── Authorized users & roles ──────────────────────────────────────────────
 
     async def get_authorized_users(self, guild_id: int) -> list[int]:

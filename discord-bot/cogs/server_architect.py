@@ -7,7 +7,9 @@ zero design [theme] [style]  — Generate and save a server blueprint (draft).
 zero create a server         — Legacy alias; starts the design flow.
 zero preview                 — Show the current saved blueprint.
 zero modify <request>        — AI-edit the blueprint and display a diff.
-zero build                   — Apply the blueprint to the server.
+zero build                   — Add the blueprint to the server (never removes what exists).
+zero undo                    — Recreate the newest backup (non-destructive).
+zero export / zero import    — Save or load a blueprint as a JSON file.
 zero wipe                    — Destructive full wipe (owner only). Auto-backs up first.
 zero backup [name]           — Manually snapshot the current server structure.
 zero restore                 — List saved backups and restore one.
@@ -40,6 +42,7 @@ server_backups                   — per-guild structure snapshots
 """
 
 import asyncio
+import io
 import json
 import logging
 import re
@@ -52,6 +55,8 @@ from discord.ext import commands
 logger = logging.getLogger(__name__)
 
 # ── Conversation phases ────────────────────────────────────────────────────────
+CONTROL_CHANNEL_NAME = "zero-control"
+
 PHASE_DESIGN_THEME = "awaiting_design_theme"
 PHASE_YUA_FIRST    = "awaiting_yua_first"
 PHASE_YUA_FINAL    = "awaiting_yua_final"
@@ -326,6 +331,22 @@ def _full_preview_embed(theme: str, style: str, categories: list[dict], roles: l
         embed.add_field(name="🎭 Roles", value=role_lines, inline=False)
     embed.set_footer(text=f"{len(categories)} categories · {total_channels} channels · {len(roles)} roles")
     return embed
+
+
+def _add_skipped_field(
+    embed: discord.Embed,
+    skipped_channels: list[str],
+    skipped_roles: list[str],
+) -> None:
+    """Show what a build left alone because the name already existed."""
+    skipped = [f"`{n}`" for n in skipped_roles[:10]] + [f"`#{n}`" for n in skipped_channels[:10]]
+    if not skipped:
+        return
+    extra = (len(skipped_roles) + len(skipped_channels)) - len(skipped)
+    text = ", ".join(skipped)
+    if extra > 0:
+        text += f" …and {extra} more"
+    embed.add_field(name="⏭️ Skipped (already exists)", value=text, inline=False)
 
 
 def _compute_diff(old: dict, new: dict) -> str:
@@ -676,10 +697,158 @@ class ServerArchitect(commands.Cog):
         return missing
 
     # =========================================================================
+    # Private control channel
+    # =========================================================================
+
+    async def _control_overwrites(self, guild: discord.Guild) -> dict:
+        """Everyone hidden; owner, Zero, and authorized users/roles can see it."""
+        overwrites: dict = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        }
+        if guild.me:
+            overwrites[guild.me] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                embed_links=True,
+                attach_files=True,
+                read_message_history=True,
+                manage_channels=True,
+            )
+        if guild.owner:
+            overwrites[guild.owner] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                read_message_history=True,
+                manage_channels=True,
+            )
+        for user_id in await self.bot.db.get_authorized_users(guild.id):
+            member = guild.get_member(user_id)
+            if member:
+                overwrites[member] = discord.PermissionOverwrite(
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True,
+                )
+        for role_id in await self.bot.db.get_authorized_roles(guild.id):
+            role = guild.get_role(role_id)
+            if role:
+                overwrites[role] = discord.PermissionOverwrite(
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True,
+                )
+        return overwrites
+
+    async def _ensure_control_channel(
+        self, guild: discord.Guild
+    ) -> discord.TextChannel | None:
+        """Return the private channel, creating it with the help embed if needed."""
+        if not self.bot.db.ready or guild.me is None:
+            return None
+
+        channel_id = await self.bot.db.get_control_channel_id(guild.id)
+        if channel_id:
+            existing = guild.get_channel(channel_id)
+            if isinstance(existing, discord.TextChannel):
+                return existing
+
+        if not guild.me.guild_permissions.manage_channels:
+            logger.warning(
+                "Cannot create #%s in %s — Manage Channels is missing.",
+                CONTROL_CHANNEL_NAME, guild.id,
+            )
+            return None
+
+        try:
+            channel = await guild.create_text_channel(
+                CONTROL_CHANNEL_NAME,
+                overwrites=await self._control_overwrites(guild),
+                topic="Private Zero channel — only the server owner and authorized members can see it.",
+                reason="Zero: private control channel",
+            )
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            logger.warning("Could not create control channel in %s: %s", guild.id, exc)
+            return None
+
+        await self.bot.db.set_control_channel_id(guild.id, channel.id)
+        logger.info("Created private #%s in guild %s", CONTROL_CHANNEL_NAME, guild.id)
+
+        try:
+            from cogs.general import help_embed
+        except Exception:  # the help cog is loaded first, but never fail on it
+            help_embed = None  # type: ignore[assignment]
+
+        embed = help_embed() if help_embed else discord.Embed(
+            title="Zero — Command Reference",
+            description="Use `zero help` to list every command.",
+            color=discord.Color.blurple(),
+        )
+        owner = guild.owner
+        if owner:
+            embed.description = (
+                f"{owner.mention} — this is your private Zero channel.\n"
+                "Only you and the members you authorize can see it.\n"
+                "Zero never deletes it, not even during `zero wipe`."
+            )
+        try:
+            await channel.send(content=owner.mention if owner else None, embed=embed)
+        except discord.HTTPException as exc:
+            logger.warning("Could not post help in control channel: %s", exc)
+        return channel
+
+    async def sync_control_access(
+        self,
+        guild: discord.Guild,
+        target: discord.abc.Snowflake,
+        allow: bool,
+    ) -> None:
+        """Let an authorized user/role see the private channel, or hide it again."""
+        if not self.bot.db.ready:
+            return
+        channel = await self._ensure_control_channel(guild)
+        if channel is None:
+            return
+        try:
+            if allow:
+                await channel.set_permissions(
+                    target,
+                    view_channel=True,
+                    send_messages=True,
+                    read_message_history=True,
+                    reason="Zero: authorization granted",
+                )
+            else:
+                await channel.set_permissions(
+                    target, overwrite=None, reason="Zero: authorization revoked"
+                )
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            logger.warning("Could not update control channel access: %s", exc)
+
+    @commands.Cog.listener()
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        try:
+            await self._ensure_control_channel(guild)
+        except Exception as exc:
+            logger.warning("Control channel setup failed for %s: %s", guild.id, exc)
+        try:
+            self.bot.tree.copy_global_to(guild=guild)
+            await self.bot.tree.sync(guild=guild)
+        except Exception as exc:
+            logger.warning("Slash sync on join failed for %s: %s", guild.id, exc)
+
+    @commands.Cog.listener()
+    async def on_ready(self) -> None:
+        for guild in self.bot.guilds:
+            try:
+                await self._ensure_control_channel(guild)
+            except Exception as exc:
+                logger.warning("Control channel check failed for %s: %s", guild.id, exc)
+
+    # =========================================================================
     # COMMAND: design
     # =========================================================================
 
-    @commands.command(name="design")
+    @commands.hybrid_command(name="design")
     @commands.guild_only()
     async def design(self, ctx: commands.Context, *, args: str = "") -> None:
         """
@@ -740,7 +909,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: preview
     # =========================================================================
 
-    @commands.command(name="preview")
+    @commands.hybrid_command(name="preview")
     @commands.guild_only()
     async def preview(self, ctx: commands.Context) -> None:
         """Show the current saved blueprint. Usage: `zero preview`"""
@@ -772,7 +941,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: modify
     # =========================================================================
 
-    @commands.command(name="modify")
+    @commands.hybrid_command(name="modify")
     @commands.guild_only()
     async def modify(self, ctx: commands.Context, *, request: str) -> None:
         """
@@ -839,13 +1008,13 @@ class ServerArchitect(commands.Cog):
     # COMMAND: build
     # =========================================================================
 
-    @commands.command(name="build")
+    @commands.hybrid_command(name="build")
     @commands.guild_only()
     async def build(self, ctx: commands.Context) -> None:
         """
-        Apply the current blueprint to the server.
-        Requires a blueprint from `zero design`. Handles first builds,
-        replacements (auto-backup first), and partial retries cleanly.
+        Add the current blueprint to the server.
+        Nothing that already exists is deleted — channels and roles with the
+        same name are skipped, so a build can be repeated safely.
         Usage: `zero build`
         """
         if not await self._is_allowed(ctx):
@@ -874,46 +1043,23 @@ class ServerArchitect(commands.Cog):
         prior_run  = bool(config and config.get("architect_run"))
         is_partial = bool(config and config.get("partial_build", False))
 
-        if prior_run:
-            snap   = await self.bot.db.get_architect_snapshot(ctx.guild.id)
-            cat_c  = len(snap.get("created_category_ids", []))
-            ch_c   = len(snap.get("created_channel_ids",  []))
-            role_c = len(snap.get("created_role_ids",     []))
-
-            if is_partial:
-                embed = discord.Embed(
-                    title="🔄 Retry Partial Build",
-                    description=(
-                        f"A previous build was interrupted after creating "
-                        f"**{cat_c}** categories, **{ch_c}** channels, and **{role_c}** roles.\n\n"
-                        f"Your **{theme}** ({style}) blueprint is still intact.\n"
-                        "Confirming will clean up the partial structure and rebuild from scratch."
-                    ),
-                    color=discord.Color.orange(),
-                )
-            else:
-                old_theme = config.get("theme", "Unknown")
-                embed = discord.Embed(
-                    title="⚠️ Replace Existing Setup?",
-                    description=(
-                        f"This server already has a Zero-built **{old_theme}** structure "
-                        f"({cat_c} categories, {ch_c} channels, {role_c} roles).\n\n"
-                        f"Confirming will **auto-backup** the current structure, remove it, "
-                        f"and rebuild from your **{theme}** ({style}) blueprint.\n\n"
-                        "*Channels and roles you created manually are safe — Zero only removes what it originally made.*"
-                    ),
-                    color=discord.Color.orange(),
-                )
-
-            view = ConfirmBuildView(
-                self, ctx.author.id, ctx.guild, theme, style, categories, roles,
-                needs_reset=True, is_partial_retry=is_partial,
+        if is_partial:
+            note = (
+                "Your last build stopped early. Zero will **add what is missing** — "
+                "nothing already in the server is deleted."
+            )
+        elif prior_run:
+            note = (
+                "This server already has a Zero setup. Zero will **add only new items** — "
+                "your existing channels and roles stay exactly as they are."
             )
         else:
-            embed = _full_preview_embed(theme, style, categories, roles)
-            embed.title       = f"🔨 Ready to Build — **{theme}** ({style})"
-            embed.description = "Confirm to create this structure in your server."
-            view  = ConfirmBuildView(self, ctx.author.id, ctx.guild, theme, style, categories, roles)
+            note = "Confirm to create this structure in your server."
+
+        embed = _full_preview_embed(theme, style, categories, roles)
+        embed.title       = f"🔨 Ready to Build — **{theme}** ({style})"
+        embed.description = note
+        view  = ConfirmBuildView(self, ctx.author.id, ctx.guild, theme, style, categories, roles)
 
         msg = await ctx.send(embed=embed, view=view)
         view.message = msg
@@ -922,7 +1068,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: wipe  (owner only)
     # =========================================================================
 
-    @commands.command(name="wipe")
+    @commands.hybrid_command(name="wipe")
     @commands.guild_only()
     async def wipe(self, ctx: commands.Context) -> None:
         """
@@ -965,7 +1111,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: backup
     # =========================================================================
 
-    @commands.command(name="backup")
+    @commands.hybrid_command(name="backup")
     @commands.guild_only()
     async def backup(self, ctx: commands.Context, *, name: str = "") -> None:
         """
@@ -1012,7 +1158,7 @@ class ServerArchitect(commands.Cog):
     # COMMAND: restore  (owner only)
     # =========================================================================
 
-    @commands.command(name="restore")
+    @commands.hybrid_command(name="restore")
     @commands.guild_only()
     async def restore(self, ctx: commands.Context) -> None:
         """
@@ -1055,6 +1201,112 @@ class ServerArchitect(commands.Cog):
         view = RestoreSelectView(self, ctx.author.id, ctx.guild, backups)
         msg  = await ctx.send(embed=embed, view=view)
         view.message = msg
+
+    # =========================================================================
+    # COMMAND: undo
+    # =========================================================================
+
+    @commands.hybrid_command(name="undo")
+    @commands.guild_only()
+    async def undo(self, ctx: commands.Context) -> None:
+        """
+        Put back the newest backup (auto or manual). Non-destructive.
+        Usage: `zero undo`
+        """
+        if not await self._is_allowed(ctx):
+            await ctx.reply("Only the **server owner** (or an authorized user) can undo.")
+            return
+        if ctx.interaction is not None:
+            await ctx.defer()
+
+        backups = await self.bot.db.list_backups(ctx.guild.id)
+        if not backups:
+            await ctx.reply(
+                "No backups found. Use `zero backup` before big changes."
+            )
+            return
+
+        await self._confirm_restore(ctx.channel, ctx.guild, ctx.author.id, backups[0])
+
+    # =========================================================================
+    # COMMAND: export / import
+    # =========================================================================
+
+    @commands.hybrid_command(name="export")
+    @commands.guild_only()
+    async def export_blueprint(self, ctx: commands.Context) -> None:
+        """Download the saved blueprint as a JSON file."""
+        if not await self._is_allowed(ctx):
+            await ctx.reply("Only the **server owner** (or an authorized user) can export.")
+            return
+
+        blueprint = await self.bot.db.get_blueprint(ctx.guild.id)
+        if not blueprint:
+            await ctx.reply("No blueprint on file. Use `zero design <theme>` first.")
+            return
+
+        payload = {
+            "theme":      blueprint.get("theme", "Untitled"),
+            "style":      blueprint.get("style", "Architect"),
+            "categories": blueprint.get("categories", []),
+            "roles":      blueprint.get("roles", []),
+        }
+        raw  = json.dumps(payload, indent=2, ensure_ascii=False)
+        slug = re.sub(r"[^a-z0-9]+", "-", str(payload["theme"]).lower()).strip("-") or "blueprint"
+
+        await ctx.reply(
+            content=f"📤 Blueprint export — **{payload['theme']}** ({payload['style']})",
+            file=discord.File(
+                io.BytesIO(raw.encode("utf-8")),
+                filename=f"zero-{slug[:40]}.json",
+            ),
+        )
+
+    @commands.hybrid_command(name="import")
+    @commands.guild_only()
+    async def import_blueprint(
+        self, ctx: commands.Context, attachment: discord.Attachment
+    ) -> None:
+        """Load a blueprint from a JSON file. Usage: `zero import` + attach the file."""
+        if not await self._is_allowed(ctx):
+            await ctx.reply("Only the **server owner** (or an authorized user) can import.")
+            return
+        if attachment.size > 1_000_000:
+            await ctx.reply("That file is too big — a blueprint file is small.")
+            return
+        if ctx.interaction is not None:
+            await ctx.defer()
+
+        raw = (await attachment.read()).decode("utf-8", "replace")
+        try:
+            parsed = json.loads(_extract_json(raw))
+        except Exception:
+            await ctx.reply("That file is not valid JSON.")
+            return
+
+        blueprint = _normalize_blueprint(parsed)
+        if not blueprint["categories"]:
+            await ctx.reply("That file has no categories — nothing to import.")
+            return
+
+        meta  = parsed if isinstance(parsed, dict) else {}
+        theme = str(meta.get("theme") or "Imported").strip()[:80] or "Imported"
+        style = meta.get("style") if meta.get("style") in STYLE_EMOJIS else "Architect"
+
+        await self.bot.db.save_blueprint(
+            ctx.guild.id,
+            ctx.author.id,
+            theme,
+            style,
+            blueprint["categories"],
+            blueprint["roles"],
+        )
+
+        embed = _blueprint_summary_embed(
+            theme, style, blueprint["categories"], blueprint["roles"]
+        )
+        embed.description = "✅ Blueprint imported.\n\n" + (embed.description or "")
+        await ctx.reply(embed=embed)
 
     # =========================================================================
     # Message listener
@@ -1184,7 +1436,7 @@ class ServerArchitect(commands.Cog):
                 f"# Channels: **{chs_done}/{total_channels}**"
             )
 
-        # ── Step 1: Auto-backup + delete previous Zero content ─────────────
+        # ── Step 1: Auto-backup (only when replacing a previous run) ───────
         if needs_reset:
             if not is_partial_retry:
                 # Full prior build → capture and back up before destroying
@@ -1205,14 +1457,21 @@ class ServerArchitect(commands.Cog):
             if old_snap:
                 await self._delete_snapshot(guild, old_snap)
 
-        # ── Step 2: Create roles ───────────────────────────────────────────
+        # ── Step 2: Create roles (skip names that already exist) ──────────
         created_role_ids: list[int] = []
         role_failures = 0
+        skipped_roles: list[str] = []
+        existing_role_names = {r.name.lower() for r in guild.roles}
         for i, role_data in enumerate(roles):
             await safe_edit(content=_progress(0, 0, i))
+            role_name = str(role_data.get("name", "")).strip()
+            if role_name and role_name.lower() in existing_role_names:
+                skipped_roles.append(role_name)
+                continue
             role_id = await self._create_role(guild, role_data)
             if role_id:
                 created_role_ids.append(role_id)
+                existing_role_names.add(role_name.lower())
             else:
                 role_failures += 1
             await asyncio.sleep(0.3)
@@ -1269,15 +1528,7 @@ class ServerArchitect(commands.Cog):
                 ),
                 color=discord.Color.orange(),
             )
-            if skipped_channels:
-                skipped_str = ", ".join(f"`{name}`" for name in skipped_channels[:10])
-                if len(skipped_channels) > 10:
-                    skipped_str += f" …and {len(skipped_channels) - 10} more"
-                embed.add_field(
-                    name="⏭️ Skipped (name collision)",
-                    value=skipped_str,
-                    inline=False,
-                )
+            _add_skipped_field(embed, skipped_channels, skipped_roles)
             await safe_edit(content=None, embed=embed, view=None)
             return
 
@@ -1363,6 +1614,8 @@ class ServerArchitect(commands.Cog):
                 snapshot,
             )
 
+            control_id = await self.bot.db.get_control_channel_id(guild.id)
+
             # Delete roles FIRST (before channels) so progress message channel survives longer
             await safe_edit(content="🗑️ Wiping roles…")
             for role in list(guild.roles):
@@ -1380,6 +1633,8 @@ class ServerArchitect(commands.Cog):
             await safe_edit(content="🗑️ Wiping channels…")
             for ch in list(guild.channels):
                 if isinstance(ch, discord.CategoryChannel):
+                    continue
+                if control_id and ch.id == control_id:
                     continue
                 try:
                     await ch.delete(reason="Zero: server wipe")
@@ -1643,9 +1898,10 @@ class ServerArchitect(commands.Cog):
 
     async def _delete_snapshot(self, guild: discord.Guild, snapshot: dict) -> None:
         """Delete only channels, categories, and roles Zero originally created."""
+        control_id = await self.bot.db.get_control_channel_id(guild.id)
         for ch_id in snapshot.get("created_channel_ids", []):
             obj = guild.get_channel(ch_id)
-            if obj:
+            if obj and ch_id != control_id:
                 try:
                     await obj.delete(reason="Zero: replacing previous setup")
                     await asyncio.sleep(0.3)

@@ -47,6 +47,10 @@ class Admin(commands.Cog):
             await db.add_authorized_role(ctx.guild.id, target.id)
             await ctx.reply(f"✅ Members with the **{target.name}** role are now authorized.")
 
+        architect = self.bot.get_cog("ServerArchitect")
+        if architect is not None:
+            await architect.sync_control_access(ctx.guild, target, True)
+
     @authorize.error
     async def authorize_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
         if isinstance(error, commands.BadUnionArgument):
@@ -77,6 +81,10 @@ class Admin(commands.Cog):
         else:
             await db.remove_authorized_role(ctx.guild.id, target.id)
             await ctx.reply(f"🚫 The **{target.name}** role's authorization has been revoked.")
+
+        architect = self.bot.get_cog("ServerArchitect")
+        if architect is not None:
+            await architect.sync_control_access(ctx.guild, target, False)
 
     # ── authorized (list) ─────────────────────────────────────────────────────
 
