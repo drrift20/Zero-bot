@@ -43,12 +43,11 @@ import asyncio
 import json
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import discord
-from discord.ext import commands
-
 from conversation_manager import ConversationManager
+from discord.ext import commands
 
 logger = logging.getLogger(__name__)
 
@@ -135,17 +134,103 @@ _BOTS_SYSTEM = (
 # ── Pure helpers ──────────────────────────────────────────────────────────────
 
 def _extract_json(text: str) -> str:
-    text = re.sub(r"^```(?:json)?", "", text.strip(), flags=re.MULTILINE)
-    text = re.sub(r"```$", "", text.strip(), flags=re.MULTILINE)
-    return text.strip()
+    """Extract the first balanced JSON object or array from text.
+    Handles markdown fences, prose before/after, and nested structures."""
+    text = text.strip()
+
+    # First, try to extract from markdown code fences
+    fence_pattern = r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```"
+    matches = re.findall(fence_pattern, text, flags=re.DOTALL | re.MULTILINE)
+    if matches:
+        return matches[0].strip()
+
+    # Fallback: find first balanced {...} or [...]
+    def find_balanced(s: str, open_char: str, close_char: str) -> str | None:
+        start = s.find(open_char)
+        if start == -1:
+            return None
+        count = 0
+        in_string = False
+        escape = False
+        for i, ch in enumerate(s[start:], start=start):
+            if escape:
+                escape = False
+                continue
+            if ch == "\\":
+                escape = True
+                continue
+            if ch == '"' and not escape:
+                in_string = not in_string
+                continue
+            if in_string:
+                continue
+            if ch == open_char:
+                count += 1
+            elif ch == close_char:
+                count -= 1
+                if count == 0:
+                    return s[start:i+1]
+        return None
+
+    # Try object first, then array
+    result = find_balanced(text, "{", "}")
+    if result:
+        return result
+    result = find_balanced(text, "[", "]")
+    if result:
+        return result
+
+    # Last resort: return stripped text
+    return text
 
 
 def _positive(text: str) -> bool:
-    return any(w in text.lower() for w in ("yes", "yeah", "yep", "sure", "ok", "okay", "yup", "add", "do it", "please"))
+    """Check if text expresses agreement/confirmation using word-boundary matching."""
+    text_lower = text.lower().strip()
+
+    # Single-word matches with word boundaries
+    single_words = (
+        "yes", "yeah", "yep", "yup", "sure", "okay", "please",
+        "add", "affirmative", "roger", "yep"
+    )
+    for w in single_words:
+        if re.search(rf"\b{re.escape(w)}\b", text_lower):
+            return True
+
+    # "ok" only as standalone word (not "okay", "book", "look", etc.)
+    if re.search(r"\bok\b", text_lower):
+        return True
+
+    # Multi-word phrases
+    phrases = ("do it", "go ahead", "sounds good", "lets do", "let's do", "make it so")
+    for p in phrases:
+        if p in text_lower:
+            return True
+
+    return False
 
 
 def _negative(text: str) -> bool:
-    return any(w in text.lower() for w in ("no", "nah", "nope", "skip", "don't", "dont", "pass"))
+    """Check if text expresses refusal/negation using word-boundary matching."""
+    text_lower = text.lower().strip()
+
+    # Single-word matches with word boundaries
+    single_words = ("no", "nah", "nope", "skip", "pass", "cancel", "stop", "never", "negative")
+    for w in single_words:
+        if re.search(rf"\b{re.escape(w)}\b", text_lower):
+            return True
+
+    # "don't" / "dont" with word boundary
+    if re.search(r"\bdon'?t\b", text_lower):
+        return True
+
+    # Multi-word phrases
+    phrases = ("do not", "dont want", "not now", "no thanks", "no thank")
+    for p in phrases:
+        if p in text_lower:
+            return True
+
+    return False
 
 
 def _parse_theme_style(args: str) -> tuple[str, str]:
@@ -223,26 +308,66 @@ def _compute_diff(old: dict, new: dict) -> str:
     """Return a human-readable summary of structural changes between two blueprints."""
     lines: list[str] = []
 
-    old_cats = {c["name"] for c in old.get("categories", [])}
-    new_cats = {c["name"] for c in new.get("categories", [])}
-    for name in sorted(new_cats - old_cats):
+    # Categories: add/remove + property changes (none currently tracked beyond name)
+    old_cats = {c["name"]: c for c in old.get("categories", [])}
+    new_cats = {c["name"]: c for c in new.get("categories", [])}
+    for name in sorted(new_cats.keys() - old_cats.keys()):
         lines.append(f"`+` 📁 Category **{name}** added")
-    for name in sorted(old_cats - new_cats):
+    for name in sorted(old_cats.keys() - new_cats.keys()):
         lines.append(f"`-` 📁 Category **{name}** removed")
 
-    old_chs = {ch["name"] for c in old.get("categories", []) for ch in c.get("channels", [])}
-    new_chs = {ch["name"] for c in new.get("categories", []) for ch in c.get("channels", [])}
-    for name in sorted(new_chs - old_chs):
+    # Channels: add/remove + property changes (type, topic)
+    old_chs: dict[str, dict] = {}
+    for c in old.get("categories", []):
+        for ch in c.get("channels", []):
+            old_chs[ch["name"]] = ch
+    new_chs: dict[str, dict] = {}
+    for c in new.get("categories", []):
+        for ch in c.get("channels", []):
+            new_chs[ch["name"]] = ch
+
+    for name in sorted(new_chs.keys() - old_chs.keys()):
         lines.append(f"`+` # Channel **{name}** added")
-    for name in sorted(old_chs - new_chs):
+    for name in sorted(old_chs.keys() - new_chs.keys()):
         lines.append(f"`-` # Channel **{name}** removed")
 
-    old_roles = {r["name"] for r in old.get("roles", [])}
-    new_roles = {r["name"] for r in new.get("roles", [])}
-    for name in sorted(new_roles - old_roles):
+    # Channel property changes
+    for name in sorted(old_chs.keys() & new_chs.keys()):
+        old_ch = old_chs[name]
+        new_ch = new_chs[name]
+        changes = []
+        if old_ch.get("type") != new_ch.get("type"):
+            changes.append(f"type: `{old_ch.get('type')}` → `{new_ch.get('type')}`")
+        old_topic = old_ch.get("topic") or ""
+        new_topic = new_ch.get("topic") or ""
+        if old_topic != new_topic:
+            changes.append("topic changed")
+        if changes:
+            lines.append(f"`~` # Channel **{name}** — {', '.join(changes)}")
+
+    # Roles: add/remove + property changes (color, hoist, permissions)
+    old_roles = {r["name"]: r for r in old.get("roles", [])}
+    new_roles = {r["name"]: r for r in new.get("roles", [])}
+    for name in sorted(new_roles.keys() - old_roles.keys()):
         lines.append(f"`+` 🎭 Role **{name}** added")
-    for name in sorted(old_roles - new_roles):
+    for name in sorted(old_roles.keys() - new_roles.keys()):
         lines.append(f"`-` 🎭 Role **{name}** removed")
+
+    # Role property changes
+    for name in sorted(old_roles.keys() & new_roles.keys()):
+        old_r = old_roles[name]
+        new_r = new_roles[name]
+        changes = []
+        if old_r.get("color") != new_r.get("color"):
+            old_c = old_r.get("color", "?")
+            new_c = new_r.get("color", "?")
+            changes.append(f"color: `#{old_c}` → `#{new_c}`")
+        if old_r.get("hoist") != new_r.get("hoist"):
+            changes.append(f"hoist: `{old_r.get('hoist')}` → `{new_r.get('hoist')}`")
+        if old_r.get("permissions") != new_r.get("permissions"):
+            changes.append("permissions changed")
+        if changes:
+            lines.append(f"`~` 🎭 Role **{name}** — {', '.join(changes)}")
 
     return "\n".join(lines) if lines else "No structural changes detected."
 
@@ -832,7 +957,7 @@ class ServerArchitect(commands.Cog):
 
         backup_name = (
             name.strip() or
-            f"Manual backup — {datetime.now(timezone.utc).strftime('%b %d, %Y %H:%M UTC')}"
+            f"Manual backup — {datetime.now(UTC).strftime('%b %d, %Y %H:%M UTC')}"
         )
         backup_id = await self.bot.db.save_backup(
             ctx.guild.id, backup_name, "manual", ctx.author.id, snapshot
@@ -1066,20 +1191,24 @@ class ServerArchitect(commands.Cog):
         created_channel_ids:  list[int] = []
         channels_done = 0
         cat_failures  = 0
+        channel_failures = 0
+        skipped_channels: list[str] = []
 
         for i, cat_data in enumerate(categories):
             await progress_msg.edit(content=_progress(i, channels_done, len(created_role_ids)))
-            cat_id, ch_ids = await self._create_category_with_channels(guild, cat_data)
+            cat_id, ch_ids, ch_failures, skipped = await self._create_category_with_channels(guild, cat_data)
             if cat_id:
                 created_category_ids.append(cat_id)
             else:
                 cat_failures += 1
             created_channel_ids.extend(ch_ids)
             channels_done += len(ch_ids)
+            channel_failures += ch_failures
+            skipped_channels.extend(skipped)
             await asyncio.sleep(0.5)
 
         # ── Step 4: Partial vs full success ───────────────────────────────
-        is_partial = (role_failures > 0 or cat_failures > 0)
+        is_partial = (role_failures > 0 or cat_failures > 0 or channel_failures > 0)
 
         await self.bot.db.mark_architect_run(
             guild.id,
@@ -1095,8 +1224,9 @@ class ServerArchitect(commands.Cog):
             embed = discord.Embed(
                 title="⚠️ Partial Build",
                 description=(
-                    f"The build was interrupted — **{role_failures}** role(s) and "
-                    f"**{cat_failures}** category/categories failed to create "
+                    f"The build was interrupted — **{role_failures}** role(s), "
+                    f"**{cat_failures}** category/categories, and "
+                    f"**{channel_failures}** channel(s) failed to create "
                     f"(likely a permission or rate-limit issue).\n\n"
                     f"**Created so far:** "
                     f"{len(created_category_ids)}/{total_cats} categories · "
@@ -1108,6 +1238,15 @@ class ServerArchitect(commands.Cog):
                 ),
                 color=discord.Color.orange(),
             )
+            if skipped_channels:
+                skipped_str = ", ".join(f"`{name}`" for name in skipped_channels[:10])
+                if len(skipped_channels) > 10:
+                    skipped_str += f" …and {len(skipped_channels) - 10} more"
+                embed.add_field(
+                    name="⏭️ Skipped (name collision)",
+                    value=skipped_str,
+                    inline=False,
+                )
             await progress_msg.edit(content=None, embed=embed, view=None)
             return
 
@@ -1132,6 +1271,15 @@ class ServerArchitect(commands.Cog):
             ),
             inline=False,
         )
+        if skipped_channels:
+            skipped_str = ", ".join(f"`{name}`" for name in skipped_channels[:10])
+            if len(skipped_channels) > 10:
+                skipped_str += f" …and {len(skipped_channels) - 10} more"
+            embed.add_field(
+                name="⏭️ Skipped (name collision)",
+                value=skipped_str,
+                inline=False,
+            )
         if roles:
             rnames = ", ".join(f"`{r['name']}`" for r in roles)
             if len(rnames) > 1020:
@@ -1164,59 +1312,74 @@ class ServerArchitect(commands.Cog):
         progress_msg: discord.Message,
     ) -> None:
         """Delete ALL channels, categories, and roles (except @everyone and managed roles)."""
-        await progress_msg.edit(content="📸 Saving full backup before wipe…")
-        snapshot  = await self._capture_server_snapshot(guild)
-        backup_id = await self.bot.db.save_backup(
-            guild.id,
-            f"Auto-backup before wipe — {datetime.now(timezone.utc).strftime('%b %d %H:%M UTC')}",
-            "auto",
-            author_id,
-            snapshot,
-        )
 
-        await progress_msg.edit(content="🗑️ Wiping channels…")
-        for ch in list(guild.channels):
-            if isinstance(ch, discord.CategoryChannel):
-                continue
+        async def safe_edit(content: str | None = None, embed: discord.Embed | None = None, view=None) -> None:
+            """Safely edit progress message, ignoring 404/Forbidden errors."""
             try:
-                await ch.delete(reason="Zero: server wipe")
-                await asyncio.sleep(0.3)
-            except (discord.Forbidden, discord.NotFound):
+                await progress_msg.edit(content=content, embed=embed, view=view)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
-            except Exception as exc:
-                logger.warning("Wipe: could not delete channel %s: %s", ch.id, exc)
 
-        for cat in list(guild.categories):
-            try:
-                await cat.delete(reason="Zero: server wipe")
-                await asyncio.sleep(0.3)
-            except (discord.Forbidden, discord.NotFound):
-                pass
-            except Exception as exc:
-                logger.warning("Wipe: could not delete category %s: %s", cat.id, exc)
+        # Always reset architect record in finally
+        try:
+            await safe_edit(content="📸 Saving full backup before wipe…")
+            snapshot  = await self._capture_server_snapshot(guild)
+            backup_id = await self.bot.db.save_backup(
+                guild.id,
+                f"Auto-backup before wipe — {datetime.now(UTC).strftime('%b %d %H:%M UTC')}",
+                "auto",
+                author_id,
+                snapshot,
+            )
 
-        await progress_msg.edit(content="🗑️ Wiping roles…")
-        for role in list(guild.roles):
-            if role.is_default() or role.managed:
-                continue
-            try:
-                await role.delete(reason="Zero: server wipe")
-                await asyncio.sleep(0.3)
-            except (discord.Forbidden, discord.NotFound):
-                pass
-            except Exception as exc:
-                logger.warning("Wipe: could not delete role %s: %s", role.id, exc)
+            # Delete roles FIRST (before channels) so progress message channel survives longer
+            await safe_edit(content="🗑️ Wiping roles…")
+            for role in list(guild.roles):
+                if role.is_default() or role.managed:
+                    continue
+                try:
+                    await role.delete(reason="Zero: server wipe")
+                    await asyncio.sleep(0.3)
+                except (discord.Forbidden, discord.NotFound):
+                    pass
+                except Exception as exc:
+                    logger.warning("Wipe: could not delete role %s: %s", role.id, exc)
 
-        # Clear the architect record since everything is gone
-        await self.bot.db.upsert_guild_config(
-            guild.id,
-            architect_run=False,
-            partial_build=False,
-            created_category_ids=[],
-            created_channel_ids=[],
-            created_role_ids=[],
-        )
+            # Then delete channels (non-category)
+            await safe_edit(content="🗑️ Wiping channels…")
+            for ch in list(guild.channels):
+                if isinstance(ch, discord.CategoryChannel):
+                    continue
+                try:
+                    await ch.delete(reason="Zero: server wipe")
+                    await asyncio.sleep(0.3)
+                except (discord.Forbidden, discord.NotFound):
+                    pass
+                except Exception as exc:
+                    logger.warning("Wipe: could not delete channel %s: %s", ch.id, exc)
 
+            # Then delete categories
+            for cat in list(guild.categories):
+                try:
+                    await cat.delete(reason="Zero: server wipe")
+                    await asyncio.sleep(0.3)
+                except (discord.Forbidden, discord.NotFound):
+                    pass
+                except Exception as exc:
+                    logger.warning("Wipe: could not delete category %s: %s", cat.id, exc)
+
+        finally:
+            # Clear the architect record since everything is gone
+            await self.bot.db.upsert_guild_config(
+                guild.id,
+                architect_run=False,
+                partial_build=False,
+                created_category_ids=[],
+                created_channel_ids=[],
+                created_role_ids=[],
+            )
+
+        # Send final result to the original channel (may be different from progress_msg channel)
         embed = discord.Embed(
             title="🧹 Server Wiped",
             description=(
@@ -1232,7 +1395,15 @@ class ServerArchitect(commands.Cog):
         )
         if backup_id:
             embed.set_footer(text=f"Backup ID: {backup_id} · Use `zero restore` to recover at any time")
-        await progress_msg.edit(content=None, embed=embed, view=None)
+
+        # Try to edit progress message, fall back to sending in channel
+        try:
+            await progress_msg.edit(content=None, embed=embed, view=None)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            try:
+                await channel.send(embed=embed)
+            except Exception:
+                pass
 
     # =========================================================================
     # Core: _confirm_restore (called from RestoreSelectView button callback)
@@ -1508,17 +1679,20 @@ class ServerArchitect(commands.Cog):
 
     async def _create_category_with_channels(
         self, guild: discord.Guild, cat_data: dict
-    ) -> tuple[int | None, list[int]]:
-        """Create a category and its child channels. Returns (category_id, [channel_ids])."""
+    ) -> tuple[int | None, list[int], int, list[str]]:
+        """Create a category and its child channels.
+        Returns (category_id, [channel_ids], channel_failures, skipped_channel_names)."""
         cat_name    = cat_data.get("name", "Unnamed")
         channel_ids: list[int] = []
+        channel_failures = 0
+        skipped_channels: list[str] = []
 
         try:
             category = await guild.create_category(cat_name, reason="Zero: server setup")
             await asyncio.sleep(0.5)
         except discord.Forbidden:
             logger.error("No permission to create category: %s", cat_name)
-            return None, []
+            return None, [], 0, []
         except discord.HTTPException as exc:
             if exc.status == 429:
                 logger.warning("Rate limited on category %s — retrying in 2s", cat_name)
@@ -1527,19 +1701,20 @@ class ServerArchitect(commands.Cog):
                     category = await guild.create_category(cat_name, reason="Zero: server setup")
                 except Exception as re:
                     logger.error("Category retry failed for %s: %s", cat_name, re)
-                    return None, []
+                    return None, [], 0, []
             else:
                 logger.error("Failed to create category %s: %s", cat_name, exc)
-                return None, []
+                return None, [], 0, []
         except Exception as exc:
             logger.error("Unexpected error creating category %s: %s", cat_name, exc)
-            return None, []
+            return None, [], 0, []
 
         existing = {c.name.lower() for c in guild.channels}
         for ch in cat_data.get("channels", []):
             ch_name = ch.get("name", "channel")
             ch_type = ch.get("type", "text")
             if ch_name.lower() in existing:
+                skipped_channels.append(ch_name)
                 continue
             try:
                 if ch_type == "voice":
@@ -1551,6 +1726,7 @@ class ServerArchitect(commands.Cog):
                 await asyncio.sleep(0.4)
             except discord.Forbidden:
                 logger.error("No permission to create channel: %s", ch_name)
+                channel_failures += 1
             except discord.HTTPException as exc:
                 if exc.status == 429:
                     logger.warning("Rate limited on channel %s — retrying in 2s", ch_name)
@@ -1564,12 +1740,15 @@ class ServerArchitect(commands.Cog):
                         existing.add(ch_name.lower())
                     except Exception as re:
                         logger.error("Channel retry failed for %s: %s", ch_name, re)
+                        channel_failures += 1
                 else:
                     logger.error("Failed to create channel %s: %s", ch_name, exc)
+                    channel_failures += 1
             except Exception as exc:
                 logger.error("Unexpected error creating channel %s: %s", ch_name, exc)
+                channel_failures += 1
 
-        return category.id, channel_ids
+        return category.id, channel_ids, channel_failures, skipped_channels
 
     # =========================================================================
     # Yua flow (unchanged from original)
