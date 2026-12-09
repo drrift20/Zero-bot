@@ -105,6 +105,24 @@ bot.setup_hook = _setup_hook  # type: ignore[method-assign]
 async def on_ready() -> None:
     bot.start_time = datetime.now(timezone.utc)  # type: ignore[attr-defined]
     logger.info("Zero is online as %s (ID: %s)", bot.user, bot.user.id)
+
+    if not bot.guilds:
+        logger.warning("Zero is in no servers — use the invite link to add it.")
+    for guild in bot.guilds:
+        me = guild.me
+        perms = me.guild_permissions if me else None
+        logger.info(
+            "Guild: %s (ID: %s) — members: %s — channels: %s — admin: %s — manage_channels: %s — view_channel: %s — send_messages: %s",
+            guild.name,
+            guild.id,
+            guild.member_count,
+            len(guild.channels),
+            perms.administrator if perms else "unknown",
+            perms.manage_channels if perms else "unknown",
+            perms.view_channel if perms else "unknown",
+            perms.send_messages if perms else "unknown",
+        )
+
     await bot.change_presence(
         activity=discord.Activity(
             type=discord.ActivityType.listening,
@@ -120,9 +138,12 @@ async def _log_incoming(message: discord.Message) -> None:
     Developer Portal.  A 'zero ' line with no reply means the command was
     parsed but something later failed.
     """
-    if message.author.bot or message.guild is None:
+    if message.author.bot:
         return
     content = message.content or ""
+    if message.guild is None:
+        logger.info("DM message seen (content length %d). Zero commands work in servers only.", len(content))
+        return
     if not content:
         logger.warning("Empty message content in #%s — Message Content intent is off in the Developer Portal.", message.channel)
     elif content[:5].lower() == "zero ":
