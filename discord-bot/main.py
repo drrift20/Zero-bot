@@ -113,6 +113,25 @@ async def on_ready() -> None:
     )
 
 
+async def _log_incoming(message: discord.Message) -> None:
+    """Show in the log what Zero actually receives.
+
+    An empty content means the Message Content intent is off in the Discord
+    Developer Portal.  A 'zero ' line with no reply means the command was
+    parsed but something later failed.
+    """
+    if message.author.bot or message.guild is None:
+        return
+    content = message.content or ""
+    if not content:
+        logger.warning("Empty message content in #%s — Message Content intent is off in the Developer Portal.", message.channel)
+    elif content[:5].lower() == "zero ":
+        logger.info("Command message seen in #%s: %r", message.channel, content[:120])
+
+
+bot.add_listener(_log_incoming, "on_message")
+
+
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
     if isinstance(error, commands.CommandNotFound):
