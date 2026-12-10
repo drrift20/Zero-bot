@@ -1,198 +1,125 @@
-# Zero — AI Discord Server Architect
+<div align="center">
 
-Zero is a Discord bot that designs a whole server with AI, then builds it for you.
-You describe a theme. Zero returns a blueprint of categories, channels and roles.
-You can preview it, change it, and apply it. Every destructive step saves a backup first.
+# 🤖 Zero — AI Discord Server Architect
 
-- One prefix: `$` (`zero ` still works)
-- No slash commands. The blueprint flow uses buttons instead.
-- Data is stored in MongoDB, so a restart does not lose your blueprint or backups.
+**Describe a theme. Get a full Discord server.**
 
----
+Zero designs categories, channels and roles with AI, lets you preview and change them in plain words, then builds the server with one click.
 
-## Features
+[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![discord.py](https://img.shields.io/badge/discord.py-2.3%2B-5865F2?logo=discord&logoColor=white)](https://discordpy.readthedocs.io/)
+[![MongoDB](https://img.shields.io/badge/database-MongoDB-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
+[![License](https://img.shields.io/badge/license-MIT-green)](#license)
 
-### 1. AI blueprint design
-`$design Gaming` or `$design Anime Aesthetic`
-
-- Four styles: **Architect** (rich, default), **Minimal** (lean), **Aesthetic** (emoji heavy), **Pro** (no emoji, business names).
-- Zero always adds an Info/Rules category and a Bot-Commands category.
-- The result is saved as a draft, so you can close Discord and come back later.
-- `$design` with no theme asks you a question in chat. Reply with the theme only.
-
-### 2. Buttons for the whole flow
-The design embed, the preview and the modify result carry three buttons:
-
-| Button | What it does |
-|---|---|
-| 📐 Preview | Shows the full channel tree and the role list. |
-| ✏️ Modify | Opens a small form. Type the change in words. |
-| 🔨 Build | Opens the build question (see below). |
-
-Only the person who ran the command can use the buttons.
-
-### 3. AI modify with a diff
-`$modify add a music-bot-commands channel to Events`
-
-Zero sends the current blueprint and your request to the AI, keeps everything else the same, and shows what changed (`+` added, `-` removed, `~` changed).
-
-### 4. Build asks first
-`$build` never guesses. It shows the preview and asks:
-
-| Button | Result |
-|---|---|
-| ➕ Keep Old & Add New | Adds only missing channels and roles. Existing names are skipped. An existing category is reused, never duplicated. |
-| 🔁 Replace Everything | Saves a full backup, deletes every channel, category and role, then builds the blueprint. |
-| ❌ Cancel | Nothing changes. |
-
-In replace mode the private `#zero-control` channel and its category are kept, and the progress plus the final report are posted there. A bot role and `@everyone` are never deleted.
-
-### 5. Private owner channel
-When Zero joins a server it creates `#zero-control`:
-
-- Only the server owner can see it.
-- The first message mentions the owner and holds the command list.
-- Zero never deletes it, not even during `$wipe` or a replace build.
-- `$authorize @member` lets a member see it and talk there. `$deauthorize` hides it again.
-- Authorized users and roles can also run the owner-level builder commands.
-
-### 6. Backup, undo and restore
-- A backup is saved automatically before a replace build and before `$wipe`.
-- `$backup [name]` saves one on demand.
-- `$undo` puts back the newest backup and asks for confirmation.
-- `$restore` lists the 5 newest backups and recreates one.
-- Restore is non-destructive: it recreates missing channels and roles and skips names that already exist.
-- Each server keeps at most 5 auto backups and 5 manual backups. The oldest are pruned.
-
-### 7. Export and import
-- `$export` sends the blueprint as a `.json` file.
-- `$import` with a `.json` file attached loads it as the current blueprint.
-
-### 8. Bot integrator
-- `$setup MEE6` creates a dedicated channel (or two) for a bot.
-- Zero also reacts to natural language: `Zero, I added MEE6`.
-- `$bots` lists the bots Zero has set up in the server.
-
-### 9. AI provider fallback
-Zero uses REVOLVER-SYSTEM. It tries providers in order and switches on error:
-
-1. OpenRouter (`OPENROUTER_KEY`)
-2. Gemini (`GEMINI_KEY_1`, `GEMINI_KEY_2`)
-3. Groq (`GROQ_KEY`)
-
-If one provider is down, rate limited, or has no quota, the next one answers.
+</div>
 
 ---
 
-## Commands
+## ✨ What Zero does
 
-### Utility — everyone
+- 🎨 **Designs a whole server** from one sentence. Four styles: Architect, Minimal, Aesthetic, Pro.
+- 👀 **Previews** the full channel tree and roles before anything is created.
+- ✏️ **Changes in words** — `add a music channel to Events` — and shows a diff.
+- 🔨 **Builds with one click**, after asking: keep the old structure, or replace everything.
+- 💾 **Saves a backup** before every destructive step.
+- ⏪ **Undo, restore, export, import** — your blueprint is never lost.
+- 🔒 **Private owner channel** `#zero-control`, never deleted.
+- 🤝 **Bot setup** — `Zero, I added MEE6` and Zero makes the channels for it.
+
+---
+
+## 🎮 Commands
+
+Prefix: `$` (or `zero `). Only the owner or authorized users can run builder commands.
+
 | Command | What it does |
 |---|---|
-| `$ping` | Shows the bot latency. |
-| `$help` | Shows all commands. |
-
-### Server builder — owner or authorized user
-| Command | What it does |
-|---|---|
+| `$help` · `$ping` | Help and latency. |
 | `$design [theme] [style]` | Creates and saves a blueprint. |
-| `$create a server` | Old alias for `$design`. |
 | `$preview` | Shows the saved blueprint. |
 | `$modify <request>` | AI change with a diff. |
 | `$build` | Asks keep-or-replace, then builds. |
-| `$export` | Downloads the blueprint as JSON. |
-| `$import` | Loads a blueprint from an attached JSON file. |
-| `$undo` | Restores the newest backup. |
-
-### Destructive — owner only
-| Command | What it does |
-|---|---|
-| `$wipe` | Saves a backup, then deletes all channels, categories and roles. Keeps `#zero-control`. |
-| `$restore` | Recreates a saved backup. |
-
-### Backup — owner or authorized user
-| Command | What it does |
-|---|---|
-| `$backup [name]` | Saves a snapshot of the current structure. |
-
-### Bots — Manage Channels permission
-| Command | What it does |
-|---|---|
-| `$setup <bot>` | Creates channels for that bot. |
-
-### Authorization — owner only
-| Command | What it does |
-|---|---|
-| `$authorize @user` / `@role` | Grants access. |
-| `$deauthorize @user` / `@role` | Removes access. |
-| `$authorized` | Lists authorized users and roles. |
+| `$export` · `$import` | Blueprint as a JSON file. |
+| `$undo` · `$backup` · `$restore` | Backup and restore. |
+| `$wipe` | Saves a backup, then wipes channels, categories and roles. Keeps `#zero-control`. |
+| `$setup <bot>` | Creates channels for a bot. |
+| `$authorize` · `$deauthorize` · `$authorized` | Access control. |
 | `$bots` | Lists integrated bots. |
+
+Buttons on the design, preview and modify messages do the same flow without typing.
 
 ---
 
-## Setup
+## 🛠️ Setup
 
 ### 1. Discord application
-1. Create an application at <https://discord.com/developers/applications>.
+1. Create an app at <https://discord.com/developers/applications>.
 2. Bot tab: copy the token. Turn on **Message Content Intent**.
-3. Invite the bot with only the permissions it uses:
-   `https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=268553232&scope=bot`
-
+3. Make the bot **public**.
+4. Invite it with only the permissions it uses:
+   ```
+   https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=268553232&scope=bot
+   ```
    That number means: View Channels, Send Messages, Manage Channels, Embed Links, Attach Files, Read Message History, Manage Roles. Administrator is not needed.
 
 ### 2. Environment variables
-| Name | Needed | What it is |
+Set these in your hosting panel. Never commit them.
+
+| Variable | Required | What it is |
 |---|---|---|
 | `DISCORD_TOKEN` | yes | Bot token. |
-| `MONGO_URI` | yes for saving | MongoDB Atlas connection string. |
-| `GROQ_KEY` | one AI key | Groq API key. |
-| `GEMINI_KEY_1`, `GEMINI_KEY_2` | optional | Google Gemini keys. |
-| `OPENROUTER_KEY` | optional | OpenRouter key. |
-| `PORT` | optional | Port for the health web server (default 5001). |
+| `MONGO_URI` | yes (to save) | MongoDB connection string. |
+| `PORT` | no | Health server port (default 5001). |
+| AI provider keys | at least one | Used for design and modify. |
 
-Without `MONGO_URI` the bot starts, but nothing is saved and only the owner can run commands that read the database.
+Without a database the bot starts, but nothing is saved.
 
 ### 3. Run locally
 ```bash
 cd discord-bot
 pip install -r requirements.txt
-export DISCORD_TOKEN="..." MONGO_URI="..." GROQ_KEY="..."
 python main.py
 ```
 
 ### 4. Deploy on Render
-`render.yaml` is ready:
-
-- Type: worker
-- Build: `pip install -r discord-bot/requirements.txt`
-- Start: `cd discord-bot && python main.py`
-
-The worker also starts a small Flask server on `PORT` with `/` and `/health`. On Render, set the bot as a Web Service if you want the health URL, or keep the worker and skip the health check.
+`render.yaml` is ready: worker, `pip install -r discord-bot/requirements.txt`, start `cd discord-bot && python main.py`. Set the variables above in the Render dashboard.
 
 ---
 
-## Project layout
+## 📁 Project layout
 
 ```
 discord-bot/
-  main.py                  entry point, prefix, error handling, Flask health server
-  db.py                    MongoDB layer (guild configs, backups, custom bots)
-  zero_revolver.py         AI provider setup (OpenRouter, Gemini, Groq)
-  conversation_manager.py  in-memory multi-step chats (design theme, Yua ask)
-  cogs/general.py          $ping, $help, help embed
-  cogs/server_architect.py design, preview, modify, build, wipe, backup, restore, undo, export, import, #zero-control
-  cogs/bot_integrator.py   $setup and "Zero, I added X"
-  cogs/admin.py            $authorize, $deauthorize, $authorized, $bots
+  main.py                  entry point, prefix, error handling, health server
+  db.py                    database layer
+  zero_revolver.py          AI provider setup
+  conversation_manager.py   multi-step chats
+  cogs/general.py           $ping, $help
+  cogs/server_architect.py  design, preview, modify, build, wipe, backup, restore, undo, export, import
+  cogs/bot_integrator.py    $setup and "Zero, I added X"
+  cogs/admin.py             authorization commands
 ```
-
-MongoDB collections: `guild_configs`, `server_backups`, `custom_bots`.
 
 ---
 
-## Notes
+## 🔒 Secrets
 
-- The bot needs **Manage Channels** and **Manage Roles**. It works without Administrator.
-- Zero can only create a role below its own highest role. Put Zero's role near the top of the role list.
-- A build can be retried safely. A failed build keeps the blueprint so you can run `$build` again.
+- Keep all tokens and keys in environment variables. `.env` is gitignored.
+- Zero never prints or logs secrets.
+- The AI provider list and model names are kept internal on purpose.
+
+---
+
+## ⚠️ Notes
+
+- Zero needs **Manage Channels** and **Manage Roles**. It works without Administrator.
+- Put Zero's role near the top of the role list, or it cannot assign the roles it creates.
 - Security and anti-nuke bots sometimes treat a bot that creates many channels and roles as a raid. Whitelist Zero, or it can be kicked.
 - Test on a spare server first. Replace mode and `$wipe` delete content.
+- Reviewers and automated tests invite the bot without permissions. `$help` and `$ping` still work; builder commands show a clear permission error.
+
+---
+
+## 📄 License
+
+Not specified yet.

@@ -60,3 +60,8 @@ env/
 # Replit
 .cache/
 .local/
+
+# Secrets
+.env
+.env.*
+!.env.example
