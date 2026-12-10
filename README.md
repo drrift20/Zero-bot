@@ -1,80 +1,158 @@
 <div align="center">
 
-# 🤖 Zero — AI Discord Server Architect
+<img src="./zero-logo-v3.jpg" alt="Zero Logo" width="140" />
 
-**Describe a theme. Get a full Discord server.**
+# Zero
 
-Zero designs categories, channels and roles with AI, lets you preview and change them in plain words, then builds the server with one click.
+**AI Discord Server Architect**
 
-[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![discord.py](https://img.shields.io/badge/discord.py-2.3%2B-5865F2?logo=discord&logoColor=white)](https://discordpy.readthedocs.io/)
-[![MongoDB](https://img.shields.io/badge/database-MongoDB-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
-[![License](https://img.shields.io/badge/license-MIT-green)](#license)
+*Describe a theme. Preview the blueprint. Build a complete Discord server in one click.*
+
+<p>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-0d1117?style=for-the-badge&logo=python&logoColor=38bdf8" alt="Python 3.11+" /></a>
+  <a href="https://discordpy.readthedocs.io/"><img src="https://img.shields.io/badge/discord.py-2.3%2B-0d1117?style=for-the-badge&logo=discord&logoColor=5865F2" alt="discord.py 2.3+" /></a>
+  <a href="https://www.mongodb.com/"><img src="https://img.shields.io/badge/MongoDB-Atlas-0d1117?style=for-the-badge&logo=mongodb&logoColor=47A248" alt="MongoDB" /></a>
+  <a href="https://render.com/"><img src="https://img.shields.io/badge/Deploy-Render-0d1117?style=for-the-badge&logo=render&logoColor=46E3B7" alt="Render" /></a>
+</p>
+
+[Features](#-features) · [Workflow](#-workflow) · [Commands](#-commands) · [Setup](#-setup) · [Architecture](#-architecture) · [Notes](#-notes)
 
 </div>
 
 ---
 
-## ✨ What Zero does
+## ✨ Features
 
-- 🎨 **Designs a whole server** from one sentence. Four styles: Architect, Minimal, Aesthetic, Pro.
-- 👀 **Previews** the full channel tree and roles before anything is created.
-- ✏️ **Changes in words** — `add a music channel to Events` — and shows a diff.
-- 🔨 **Builds with one click**, after asking: keep the old structure, or replace everything.
-- 💾 **Saves a backup** before every destructive step.
-- ⏪ **Undo, restore, export, import** — your blueprint is never lost.
-- 🔒 **Private owner channel** `#zero-control`, never deleted.
-- 🤝 **Bot setup** — `Zero, I added MEE6` and Zero makes the channels for it.
+Zero turns a single prompt into a structured Discord server—complete with categories, text/voice channels, topics, and roles—while keeping every destructive action reversible.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🎨 AI Blueprint Designer</h3>
+      Generate full server layouts from one sentence across four distinct styles:
+      <code>Architect</code> (default), <code>Minimal</code>, <code>Aesthetic</code>, and <code>Pro</code>.
+    </td>
+    <td width="50%" valign="top">
+      <h3>✏️ Natural-Language Edits</h3>
+      Refine blueprints conversationally (e.g. <code>$modify add a music channel to Events</code>) and inspect a live diff before applying changes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🔨 One-Click Safe Build</h3>
+      Preview the full tree first, then click to build. Zero asks whether to <strong>keep &amp; merge</strong> existing channels or <strong>replace</strong> everything.
+    </td>
+    <td width="50%" valign="top">
+      <h3>💾 Snapshots, Undo &amp; JSON</h3>
+      Auto-backups run before every destructive step. Use <code>$backup</code>, <code>$restore</code>, <code>$undo</code>, <code>$export</code>, and <code>$import</code> anytime.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🤝 Smart Bot Integrator</h3>
+      Run <code>$setup MEE6</code> or simply say <code>Zero, I added MEE6</code>—Zero automatically provisions tailored channels for it.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔒 Protected Control &amp; Access</h3>
+      Maintains a private <code>#zero-control</code> owner channel that survives wipes, with granular <code>$authorize</code> controls for trusted admins.
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🔄 Workflow
+
+```text
+  $design <theme> [style]       ──▶   AI generates & saves blueprint
+             │
+             ▼
+         $preview               ──▶   Inspect categories, channels & roles
+             │
+             ▼
+     $modify <request>          ──▶   Edit in plain English + review diff
+             │
+             ▼
+          $build                ──▶   Auto-backup ──▶ Keep or Replace ──▶ Live Server
+```
+
+> [!TIP]
+> Design, preview, and modify messages include **interactive Discord buttons**, so you can run the entire workflow without typing follow-up commands.
 
 ---
 
 ## 🎮 Commands
 
-Prefix: `$` (or `zero `). Only the owner or authorized users can run builder commands.
+**Prefixes:** `$` (primary) or `zero ` (case-insensitive)
 
-| Command | What it does |
-|---|---|
-| `$help` · `$ping` | Help and latency. |
-| `$design [theme] [style]` | Creates and saves a blueprint. |
-| `$preview` | Shows the saved blueprint. |
-| `$modify <request>` | AI change with a diff. |
-| `$build` | Asks keep-or-replace, then builds. |
-| `$export` · `$import` | Blueprint as a JSON file. |
-| `$undo` · `$backup` · `$restore` | Backup and restore. |
-| `$wipe` | Saves a backup, then wipes channels, categories and roles. Keeps `#zero-control`. |
-| `$setup <bot>` | Creates channels for a bot. |
-| `$authorize` · `$deauthorize` · `$authorized` | Access control. |
-| `$bots` | Lists integrated bots. |
+### 🏗️ Server Builder *(owner or authorized)*
 
-Buttons on the design, preview and modify messages do the same flow without typing.
+| Command | Description |
+| :--- | :--- |
+| `$design <theme> [style]` | Generate and save a blueprint (`Architect`, `Minimal`, `Aesthetic`, `Pro`). |
+| `$preview` | Display the currently saved blueprint tree and roles. |
+| `$modify <request>` | Edit the saved blueprint with AI and show a diff. |
+| `$build` | Prompt to keep or replace the current server, then build the blueprint. |
+| `$export` | Download the saved blueprint as a `.json` file. |
+| `$import` | Load a blueprint from an attached `.json` file. |
+| `$create` | Legacy alias for `$design`. |
+
+### 🗄️ Backup & Safety *(owner / authorized)*
+
+| Command | Description |
+| :--- | :--- |
+| `$backup [name]` | Save a snapshot of the current server structure. |
+| `$restore` | List saved backups and recreate one (non-destructive). |
+| `$undo` | Revert to the previous structure from the latest backup. |
+| `$wipe` | *(Owner only)* Auto-backup, then wipe channels, categories, and roles. Keeps `#zero-control`. |
+
+### 🤖 Bot Integration & Access
+
+| Command | Description |
+| :--- | :--- |
+| `$setup <bot>` | Create dedicated channels for a bot *(requires Manage Channels)*. |
+| `Zero, I added <bot>` | Natural-language trigger (no prefix needed) to auto-provision bot channels. |
+| `$bots` | List all bots Zero has integrated in the server. |
+| `$authorize @user/@role` | *(Owner only)* Grant permission to run Zero builder commands. |
+| `$deauthorize @user/@role` | *(Owner only)* Revoke builder command access. |
+| `$authorized` | *(Owner only)* List authorized users and roles. |
+| `$help` · `$ping` | Show the command reference and check bot latency. |
 
 ---
 
 ## 🛠️ Setup
 
-### 1. Discord application
-1. Create an app at <https://discord.com/developers/applications>.
-2. Bot tab: copy the token. Turn on **Message Content Intent**.
-3. Make the bot **public**.
-4. Invite it with only the permissions it uses:
-   ```
-   https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=268553232&scope=bot
-   ```
-   That number means: View Channels, Send Messages, Manage Channels, Embed Links, Attach Files, Read Message History, Manage Roles. Administrator is not needed.
+### 1. Create the Discord Application
 
-### 2. Environment variables
-Set these in your hosting panel. Never commit them.
+1. Open the [Discord Developer Portal](https://discord.com/developers/applications) and create a new application.
+2. Under the **Bot** tab:
+   - Copy the **Bot Token**.
+   - Enable **Message Content Intent**.
+   - Set the bot as **Public** (if inviting to multiple servers).
+3. Invite the bot using only the permissions it actually needs (no `Administrator` required):
 
-| Variable | Required | What it is |
-|---|---|---|
-| `DISCORD_TOKEN` | yes | Bot token. |
-| `MONGO_URI` | yes (to save) | MongoDB connection string. |
-| `PORT` | no | Health server port (default 5001). |
-| AI provider keys | at least one | Used for design and modify. |
+```text
+https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=268553232&scope=bot
+```
 
-Without a database the bot starts, but nothing is saved.
+> **Included permissions (`268553232`):** View Channels, Send Messages, Manage Channels, Embed Links, Attach Files, Read Message History, Manage Roles.
 
-### 3. Run locally
+### 2. Configure Environment Variables
+
+Set these in your `.env` file or hosting dashboard (never commit secrets):
+
+| Variable | Required | Purpose |
+| :--- | :---: | :--- |
+| `DISCORD_TOKEN` | Yes | Discord bot token. |
+| `MONGO_URI` | Yes *(for persistence)* | MongoDB connection string for blueprints, backups, and auth. |
+| `PORT` | No | Flask health-check server port (defaults to `5001`). |
+| AI Provider Keys | At least one | Required for AI blueprint generation, edits, and bot setup. |
+
+> [!NOTE]
+> Without `MONGO_URI`, Zero still boots and responds to commands, but blueprints and backups will not persist across restarts.
+
+### 3. Run Locally
+
 ```bash
 cd discord-bot
 pip install -r requirements.txt
@@ -82,44 +160,39 @@ python main.py
 ```
 
 ### 4. Deploy on Render
-`render.yaml` is ready: worker, `pip install -r discord-bot/requirements.txt`, start `cd discord-bot && python main.py`. Set the variables above in the Render dashboard.
+
+A ready-to-use [`render.yaml`](./render.yaml) is included in the repository root:
+
+- **Service type:** Background Worker (`python`)
+- **Build command:** `pip install -r discord-bot/requirements.txt`
+- **Start command:** `cd discord-bot && python main.py`
+- **Health endpoints:** `GET /` and `GET /health`
+
+Add your environment variables in the Render dashboard and deploy.
 
 ---
 
-## 📁 Project layout
+## 📁 Architecture
 
-```
+```text
 discord-bot/
-  main.py                  entry point, prefix, error handling, health server
-  db.py                    database layer
-  zero_revolver.py          AI provider setup
-  conversation_manager.py   multi-step chats
-  cogs/general.py           $ping, $help
-  cogs/server_architect.py  design, preview, modify, build, wipe, backup, restore, undo, export, import
-  cogs/bot_integrator.py    $setup and "Zero, I added X"
-  cogs/admin.py             authorization commands
+├── main.py                  # Entry point, dual prefix ($ / zero ), error handling & Flask health server
+├── db.py                    # Async MongoDB (Motor) persistence layer
+├── zero_revolver.py         # AI provider orchestration
+├── conversation_manager.py  # Multi-step interactive conversation state
+└── cogs/
+    ├── general.py           # $ping, $help
+    ├── server_architect.py  # $design, $preview, $modify, $build, $wipe, $backup, $restore, $undo, $export, $import
+    ├── bot_integrator.py    # $setup & natural-language "Zero, I added <bot>"
+    └── admin.py             # $authorize, $deauthorize, $authorized, $bots
 ```
-
----
-
-## 🔒 Secrets
-
-- Keep all tokens and keys in environment variables. `.env` is gitignored.
-- Zero never prints or logs secrets.
-- The AI provider list and model names are kept internal on purpose.
 
 ---
 
 ## ⚠️ Notes
 
-- Zero needs **Manage Channels** and **Manage Roles**. It works without Administrator.
-- Put Zero's role near the top of the role list, or it cannot assign the roles it creates.
-- Security and anti-nuke bots sometimes treat a bot that creates many channels and roles as a raid. Whitelist Zero, or it can be kicked.
-- Test on a spare server first. Replace mode and `$wipe` delete content.
-- Reviewers and automated tests invite the bot without permissions. `$help` and `$ping` still work; builder commands show a clear permission error.
-
----
-
-## 📄 License
-
-Not specified yet.
+- **Role Hierarchy:** Place Zero's role near the top of your server's role list so it has permission to create and manage lower roles.
+- **Anti-Nuke / Security Bots:** Because Zero rapidly creates or removes channels and roles during builds and wipes, whitelist Zero in any anti-raid/anti-nuke bot to prevent false-positive kicks.
+- **Test Safely:** Always test **Replace** mode and `$wipe` on a spare server first.
+- **Permission Checks:** If invited without channel/role permissions, `$help` and `$ping` still respond while builder commands return a clear permission message.
+- **Privacy & Secrets:** `.env` is gitignored, Zero never logs secrets, and internal AI provider/model configurations are intentionally kept private.
