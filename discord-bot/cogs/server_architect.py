@@ -436,7 +436,7 @@ def _compute_diff(old: dict, new: dict) -> str:
 # ── Discord UI Views ──────────────────────────────────────────────────────────
 
 class ConfirmBuildView(discord.ui.View):
-    """Confirm/cancel before executing a build. Works for first-time, replace, and retry."""
+    """Ask how to build: keep the old structure, or replace it completely."""
 
     def __init__(
         self,
@@ -447,19 +447,15 @@ class ConfirmBuildView(discord.ui.View):
         style: str,
         categories: list[dict],
         roles: list[dict],
-        needs_reset: bool = False,
-        is_partial_retry: bool = False,
     ) -> None:
-        super().__init__(timeout=120)
-        self.cog             = cog
-        self.author_id       = author_id
-        self.guild           = guild
-        self.theme           = theme
-        self.style           = style
-        self.categories      = categories
-        self.roles           = roles
-        self.needs_reset     = needs_reset
-        self.is_partial_retry = is_partial_retry
+        super().__init__(timeout=180)
+        self.cog        = cog
+        self.author_id  = author_id
+        self.guild      = guild
+        self.theme      = theme
+        self.style      = style
+        self.categories = categories
+        self.roles      = roles
         self.message: discord.Message | None = None
 
     def _disable_all(self) -> None:
@@ -477,13 +473,13 @@ class ConfirmBuildView(discord.ui.View):
             except Exception:
                 pass
 
-    @discord.ui.button(label="🔨 Confirm Build", style=discord.ButtonStyle.success)
-    async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    async def _run(self, interaction: discord.Interaction, replace: bool, note: str) -> None:
+        """Start the build in the chosen mode."""
         if interaction.user.id != self.author_id:
             await interaction.response.send_message("This isn't your build.", ephemeral=True)
             return
         self._disable_all()
-        await interaction.response.edit_message(content="⚙️ Starting build…", embed=None, view=self)
+        await interaction.response.edit_message(content=f"⚙️ {note}…", embed=None, view=self)
         progress_msg = interaction.message
         try:
             await self.cog._execute_full_build(
@@ -495,8 +491,7 @@ class ConfirmBuildView(discord.ui.View):
                 roles=self.roles,
                 author_id=self.author_id,
                 progress_msg=progress_msg,
-                needs_reset=self.needs_reset,
-                is_partial_retry=self.is_partial_retry,
+                replace=replace,
             )
         except Exception as exc:
             logger.exception("Full build failed unexpectedly: %s", exc)
@@ -508,6 +503,14 @@ class ConfirmBuildView(discord.ui.View):
             except Exception:
                 pass
         self.stop()
+
+    @discord.ui.button(label="Keep Old & Add New", emoji="➕", style=discord.ButtonStyle.success)
+    async def merge(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._run(interaction, replace=False, note="Keeping the old structure and adding the new one")
+
+    @discord.ui.button(label="Replace Everything", emoji="🔁", style=discord.ButtonStyle.danger)
+    async def replace(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await self._run(interaction, replace=True, note="Replacing everything with the new blueprint")
 
     @discord.ui.button(label="❌ Cancel", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -1158,8 +1161,8 @@ class ServerArchitect(commands.Cog):
     async def build(self, ctx: commands.Context) -> None:
         """
         Add the current blueprint to the server.
-        Nothing that already exists is deleted — channels and roles with the
-        same name are skipped, so a build can be repeated safely.
+        Zero asks first: keep the old structure and add the new one, or
+        replace everything with the new blueprint.
         Usage: `$build`
         """
         if not await self._is_allowed(ctx):
@@ -1204,16 +1207,21 @@ class ServerArchitect(commands.Cog):
 
         if is_partial:
             note = (
-                "Your last build stopped early. Zero will **add what is missing** — "
-                "nothing already in the server is deleted."
+                "Your last build stopped early.\n"
+                "➕ **Keep Old & Add New** — finish what is missing, delete nothing.\n"
+                "🔁 **Replace Everything** — back up first, then clear and rebuild."
             )
         elif prior_run:
             note = (
-                "This server already has a Zero setup. Zero will **add only new items** — "
-                "your existing channels and roles stay exactly as they are."
+                "This server already has a structure.\n"
+                "➕ **Keep Old & Add New** — add only new channels and roles.\n"
+                "🔁 **Replace Everything** — back up, delete all channels/categories/roles, then build this blueprint."
             )
         else:
-            note = "Confirm to create this structure in your server."
+            note = (
+                "➕ **Keep Old & Add New** keeps every existing channel and role.\n"
+                "🔁 **Replace Everything** backs up the server, clears it, then builds."
+            )
 
         embed = _full_preview_embed(theme, style, categories, roles)
         embed.title       = f"🔨 Ready to Build — **{theme}** ({style})"
@@ -1560,11 +1568,14 @@ class ServerArchitect(commands.Cog):
         roles: list[dict],
         author_id: int,
         progress_msg: discord.Message,
-        needs_reset: bool = False,
-        is_partial_retry: bool = False,
+        replace: bool = False,
     ) -> None:
         """
         Apply a blueprint to Discord.
+
+        replace=False → additive: existing channels and roles are kept.
+        replace=True  → back up the server, delete every channel/category/role
+                        (except #zero-control), then create the blueprint.
 
         Partial-failure contract
         ------------------------
@@ -1597,26 +1608,32 @@ class ServerArchitect(commands.Cog):
                 f"# Channels: **{chs_done}/{total_channels}**"
             )
 
-        # ── Step 1: Auto-backup (only when replacing a previous run) ───────
-        if needs_reset:
-            if not is_partial_retry:
-                # Full prior build → capture and back up before destroying
-                await safe_edit(content="📸 Saving auto-backup before replacing…")
-                snap_data  = await self._capture_server_snapshot(guild)
-                cfg        = await self.bot.db.get_guild_config(guild.id)
-                old_theme  = cfg.get("theme", "previous setup") if cfg else "previous setup"
-                await self.bot.db.save_backup(
-                    guild.id,
-                    f"Auto-backup before {theme} rebuild (replaced {old_theme})",
-                    "auto",
-                    author_id,
-                    snap_data,
-                )
+        report: discord.abc.Messageable = channel
 
-            await safe_edit(content="🗑️ Removing previous Zero-created structure…")
-            old_snap = await self.bot.db.get_architect_snapshot(guild.id)
-            if old_snap:
-                await self._delete_snapshot(guild, old_snap)
+        # ── Step 1: Replace mode — back up first, then clear the server ────
+        if replace:
+            await safe_edit(content="📸 Saving auto-backup before replacing…")
+            snap_data = await self._capture_server_snapshot(guild)
+            await self.bot.db.save_backup(
+                guild.id,
+                f"Auto-backup before {theme} rebuild — {datetime.now(UTC).strftime('%b %d %H:%M UTC')}",
+                "auto",
+                author_id,
+                snap_data,
+            )
+            control_id = await self.bot.db.get_control_channel_id(guild.id)
+            control = guild.get_channel(control_id) if control_id else None
+            if isinstance(control, discord.TextChannel):
+                # The channel that holds this message is about to be deleted.
+                progress_msg = await control.send("🔁 Replacing the server structure…")
+                report = control
+            await safe_edit(content="🗑️ Removing the old structure…")
+            await self._strip_guild_structure(
+                guild,
+                progress=safe_edit,
+                reason="Zero: replacing the server for a new build",
+                control_id=control_id,
+            )
 
         # ── Step 2: Create roles (skip names that already exist) ──────────
         created_role_ids: list[int] = []
@@ -1746,11 +1763,78 @@ class ServerArchitect(commands.Cog):
             author_id,
             PHASE_YUA_FIRST,
             theme=theme,
-            channel_id=channel.id,
+            channel_id=report.id,
             guild_id=guild.id,
         )
         await asyncio.sleep(1.5)
-        await self._send_bot_suggestions(channel, theme)
+        try:
+            await self._send_bot_suggestions(report, theme)
+        except (discord.HTTPException, discord.Forbidden) as exc:
+            logger.warning("Could not send bot suggestions: %s", exc)
+
+    # =========================================================================
+    # Core: _strip_guild_structure  (used by $wipe and replace-mode build)
+    # =========================================================================
+
+    async def _strip_guild_structure(
+        self,
+        guild: discord.Guild,
+        progress=None,
+        reason: str = "Zero: clearing the server",
+        control_id: int | None = None,
+    ) -> None:
+        """Delete every role, channel and category.
+
+        Keeps @everyone, bot/integration roles, and the private #zero-control
+        channel (with the category that holds it).
+        """
+        if control_id is None:
+            control_id = await self.bot.db.get_control_channel_id(guild.id)
+
+        async def note(text: str) -> None:
+            if progress is None:
+                return
+            try:
+                await progress(content=text)
+            except TypeError:
+                await progress(text)
+
+        await note("🗑️ Removing roles…")
+        for role in list(guild.roles):
+            if role.is_default() or role.managed:
+                continue
+            try:
+                await role.delete(reason=reason)
+                await asyncio.sleep(0.3)
+            except (discord.Forbidden, discord.NotFound):
+                pass
+            except Exception as exc:
+                logger.warning("Strip: could not delete role %s: %s", role.id, exc)
+
+        await note("🗑️ Removing channels…")
+        for ch in list(guild.channels):
+            if isinstance(ch, discord.CategoryChannel):
+                continue
+            if control_id and ch.id == control_id:
+                continue
+            try:
+                await ch.delete(reason=reason)
+                await asyncio.sleep(0.3)
+            except (discord.Forbidden, discord.NotFound):
+                pass
+            except Exception as exc:
+                logger.warning("Strip: could not delete channel %s: %s", ch.id, exc)
+
+        for cat in list(guild.categories):
+            if control_id and any(getattr(c, "id", None) == control_id for c in cat.channels):
+                continue
+            try:
+                await cat.delete(reason=reason)
+                await asyncio.sleep(0.3)
+            except (discord.Forbidden, discord.NotFound):
+                pass
+            except Exception as exc:
+                logger.warning("Strip: could not delete category %s: %s", cat.id, exc)
 
     # =========================================================================
     # Core: _execute_wipe
@@ -1787,45 +1871,11 @@ class ServerArchitect(commands.Cog):
                 snapshot,
             )
 
-            control_id = await self.bot.db.get_control_channel_id(guild.id)
-
-            # Delete roles FIRST (before channels) so progress message channel survives longer
-            await safe_edit(content="🗑️ Wiping roles…")
-            for role in list(guild.roles):
-                if role.is_default() or role.managed:
-                    continue
-                try:
-                    await role.delete(reason="Zero: server wipe")
-                    await asyncio.sleep(0.3)
-                except (discord.Forbidden, discord.NotFound):
-                    pass
-                except Exception as exc:
-                    logger.warning("Wipe: could not delete role %s: %s", role.id, exc)
-
-            # Then delete channels (non-category)
-            await safe_edit(content="🗑️ Wiping channels…")
-            for ch in list(guild.channels):
-                if isinstance(ch, discord.CategoryChannel):
-                    continue
-                if control_id and ch.id == control_id:
-                    continue
-                try:
-                    await ch.delete(reason="Zero: server wipe")
-                    await asyncio.sleep(0.3)
-                except (discord.Forbidden, discord.NotFound):
-                    pass
-                except Exception as exc:
-                    logger.warning("Wipe: could not delete channel %s: %s", ch.id, exc)
-
-            # Then delete categories
-            for cat in list(guild.categories):
-                try:
-                    await cat.delete(reason="Zero: server wipe")
-                    await asyncio.sleep(0.3)
-                except (discord.Forbidden, discord.NotFound):
-                    pass
-                except Exception as exc:
-                    logger.warning("Wipe: could not delete category %s: %s", cat.id, exc)
+            await self._strip_guild_structure(
+                guild,
+                progress=safe_edit,
+                reason="Zero: server wipe",
+            )
 
         finally:
             # Clear the architect record since everything is gone

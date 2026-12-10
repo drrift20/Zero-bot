@@ -39,7 +39,7 @@ def help_embed() -> discord.Embed:
             "  Styles: `Architect` (default) · `Minimal` · `Aesthetic` · `Pro`\n"
             "`$preview` — Show the current saved blueprint.\n"
             "`$modify <request>` — AI-edit the blueprint and show a diff.\n"
-            "`$build` — Add the blueprint to the server (keeps what exists).\n"
+            "`$build` — Apply the blueprint. Zero asks: keep old + add new, or replace everything.\n"
             "`$export` — Download the blueprint as a `.json` file.\n"
             "`$import` — Load a blueprint from a `.json` file.\n"
             "`$create a server` — Legacy alias for `$design`."
