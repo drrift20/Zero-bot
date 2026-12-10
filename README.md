@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="./zero-logo-v3.jpg" alt="Zero Logo" width="140" />
-
 # Zero
 
 **AI Discord Server Architect**
