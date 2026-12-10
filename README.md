@@ -135,8 +135,10 @@ If one provider is down, rate limited, or has no quota, the next one answers.
 ### 1. Discord application
 1. Create an application at <https://discord.com/developers/applications>.
 2. Bot tab: copy the token. Turn on **Message Content Intent**.
-3. Invite the bot with the Administrator permission (needed to manage roles and channels):
-   `https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=8&scope=bot`
+3. Invite the bot with only the permissions it uses:
+   `https://discord.com/oauth2/authorize?client_id=<APP_ID>&permissions=268553232&scope=bot`
+
+   That number means: View Channels, Send Messages, Manage Channels, Embed Links, Attach Files, Read Message History, Manage Roles. Administrator is not needed.
 
 ### 2. Environment variables
 | Name | Needed | What it is |
@@ -189,7 +191,8 @@ MongoDB collections: `guild_configs`, `server_backups`, `custom_bots`.
 
 ## Notes
 
-- The bot needs **Manage Channels** and **Manage Roles**. Administrator covers both.
+- The bot needs **Manage Channels** and **Manage Roles**. It works without Administrator.
+- Zero can only create a role below its own highest role. Put Zero's role near the top of the role list.
 - A build can be retried safely. A failed build keeps the blueprint so you can run `$build` again.
 - Security and anti-nuke bots sometimes treat a bot that creates many channels and roles as a raid. Whitelist Zero, or it can be kicked.
 - Test on a spare server first. Replace mode and `$wipe` delete content.
