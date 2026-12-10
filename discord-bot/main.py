@@ -7,7 +7,6 @@ Start order:
   MongoDB and cogs are loaded inside setup_hook before the bot connects.
 """
 
-import asyncio
 import logging
 import os
 import sys
@@ -161,11 +160,20 @@ bot.add_listener(_log_incoming, "on_message")
 @bot.event
 async def on_command_error(ctx: commands.Context, error: commands.CommandError) -> None:
     if isinstance(error, commands.CommandNotFound):
+        # "zero " is a prefix too, so "zero I added MEE6" is a sentence, not a typo.
+        if (ctx.prefix or "").strip().lower() == "zero":
+            return
+        rest = (ctx.message.content or "")[len(ctx.prefix or ""):]
+        first_word = rest.split(" ", 1)[0]
+        if not first_word or not first_word.isalpha():
+            return
         await ctx.reply("Unknown command. Try `$help` for a list of commands.")
+    elif isinstance(error, commands.NoPrivateMessage):
+        await ctx.reply("Zero commands work in servers only.")
+    elif isinstance(error, (commands.MissingPermissions, commands.CheckFailure)):
+        await ctx.reply("You don't have permission to use that command.")
     elif isinstance(error, commands.MissingRequiredArgument):
         await ctx.reply(f"Missing argument: `{error.param.name}`. Check `$help`.")
-    elif isinstance(error, commands.MissingPermissions):
-        await ctx.reply("You don't have permission to use that command.")
     else:
         logger.error("Unhandled command error: %s", error)
         await ctx.reply("Something went wrong. Please try again.")

@@ -284,10 +284,14 @@ def _parse_color(hex_str: str) -> discord.Color:
 def _channel_tree(categories: list[dict]) -> str:
     lines = []
     for cat in categories:
-        lines.append(f"\n**{cat['name']}**")
-        for ch in cat.get("channels", []):
+        if not isinstance(cat, dict):
+            continue
+        lines.append(f"\n**{cat.get('name', 'Unnamed')}**")
+        for ch in cat.get("channels", []) or []:
+            if not isinstance(ch, dict):
+                continue
             icon = "🔊" if ch.get("type") == "voice" else "#"
-            lines.append(f"  {icon} {ch['name']}")
+            lines.append(f"  {icon} {ch.get('name', 'channel')}")
     return "\n".join(lines)
 
 
@@ -323,8 +327,8 @@ def _full_preview_embed(theme: str, style: str, categories: list[dict], roles: l
     embed.add_field(name="📁 Categories & Channels", value=tree or "None", inline=False)
     if roles:
         role_lines = "\n".join(
-            f"• **{r['name']}**" + (" *(hoisted)*" if r.get("hoist") else "")
-            for r in roles
+            f"• **{r.get('name', 'Role')}**" + (" *(hoisted)*" if r.get("hoist") else "")
+            for r in roles if isinstance(r, dict)
         )
         if len(role_lines) > 1020:
             role_lines = role_lines[:1017] + "…"
@@ -337,12 +341,20 @@ def _add_skipped_field(
     embed: discord.Embed,
     skipped_channels: list[str],
     skipped_roles: list[str],
+    skipped_categories: list[str] | None = None,
 ) -> None:
     """Show what a build left alone because the name already existed."""
-    skipped = [f"`{n}`" for n in skipped_roles[:10]] + [f"`#{n}`" for n in skipped_channels[:10]]
+    skipped_categories = skipped_categories or []
+    skipped = (
+        [f"📁 `{n}`" for n in skipped_categories[:10]]
+        + [f"`{n}`" for n in skipped_roles[:10]]
+        + [f"`#{n}`" for n in skipped_channels[:10]]
+    )
     if not skipped:
         return
-    extra = (len(skipped_roles) + len(skipped_channels)) - len(skipped)
+    extra = (
+        len(skipped_roles) + len(skipped_channels) + len(skipped_categories)
+    ) - len(skipped)
     text = ", ".join(skipped)
     if extra > 0:
         text += f" …and {extra} more"
@@ -354,22 +366,26 @@ def _compute_diff(old: dict, new: dict) -> str:
     lines: list[str] = []
 
     # Categories: add/remove + property changes (none currently tracked beyond name)
-    old_cats = {c["name"]: c for c in old.get("categories", [])}
-    new_cats = {c["name"]: c for c in new.get("categories", [])}
+    old_cats = {c["name"]: c for c in old.get("categories", []) if isinstance(c, dict) and c.get("name")}
+    new_cats = {c["name"]: c for c in new.get("categories", []) if isinstance(c, dict) and c.get("name")}
     for name in sorted(new_cats.keys() - old_cats.keys()):
         lines.append(f"`+` 📁 Category **{name}** added")
     for name in sorted(old_cats.keys() - new_cats.keys()):
         lines.append(f"`-` 📁 Category **{name}** removed")
 
     # Channels: add/remove + property changes (type, topic)
-    old_chs: dict[str, dict] = {}
-    for c in old.get("categories", []):
-        for ch in c.get("channels", []):
-            old_chs[ch["name"]] = ch
-    new_chs: dict[str, dict] = {}
-    for c in new.get("categories", []):
-        for ch in c.get("channels", []):
-            new_chs[ch["name"]] = ch
+    def _collect_channels(cats: list[dict]) -> dict[str, dict]:
+        found: dict[str, dict] = {}
+        for c in cats or []:
+            if not isinstance(c, dict):
+                continue
+            for ch in c.get("channels", []) or []:
+                if isinstance(ch, dict) and ch.get("name"):
+                    found[ch["name"]] = ch
+        return found
+
+    old_chs = _collect_channels(old.get("categories", []))
+    new_chs = _collect_channels(new.get("categories", []))
 
     for name in sorted(new_chs.keys() - old_chs.keys()):
         lines.append(f"`+` # Channel **{name}** added")
@@ -391,8 +407,8 @@ def _compute_diff(old: dict, new: dict) -> str:
             lines.append(f"`~` # Channel **{name}** — {', '.join(changes)}")
 
     # Roles: add/remove + property changes (color, hoist, permissions)
-    old_roles = {r["name"]: r for r in old.get("roles", [])}
-    new_roles = {r["name"]: r for r in new.get("roles", [])}
+    old_roles = {r["name"]: r for r in old.get("roles", []) if isinstance(r, dict) and r.get("name")}
+    new_roles = {r["name"]: r for r in new.get("roles", []) if isinstance(r, dict) and r.get("name")}
     for name in sorted(new_roles.keys() - old_roles.keys()):
         lines.append(f"`+` 🎭 Role **{name}** added")
     for name in sorted(old_roles.keys() - new_roles.keys()):
@@ -687,7 +703,13 @@ class ModifyBlueprintModal(discord.ui.Modal, title="Modify the blueprint"):
         self.guild     = guild
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        status = await interaction.response.send_message("🔧 Applying your change…")
+        await interaction.response.send_message("🔧 Applying your change…")
+        # send_message() returns the callback response, not a message. Fetch the real one.
+        try:
+            status = await interaction.original_response()
+        except Exception as exc:
+            logger.warning("Could not fetch modal status message: %s", exc)
+            status = None
         await self.cog._run_modify(
             interaction.channel,  # type: ignore[arg-type]
             self.guild,
@@ -705,6 +727,16 @@ class BlueprintActionsView(discord.ui.View):
         self.cog       = cog
         self.author_id = author_id
         self.guild     = guild
+        self.message: discord.Message | None = None
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            item.disabled = True  # type: ignore[attr-defined]
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
     async def _check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -724,9 +756,9 @@ class BlueprintActionsView(discord.ui.View):
                 "No blueprint on file. Use `$design <theme>` first.", ephemeral=True
             )
             return
-        await interaction.response.send_message(
-            embed=embed, view=BlueprintActionsView(self.cog, self.author_id, self.guild)
-        )
+        await interaction.response.send_message(embed=embed, view=self.cog._blueprint_view(
+            self.author_id, self.guild
+        ))
 
     @discord.ui.button(label="Modify", emoji="✏️", style=discord.ButtonStyle.primary)
     async def modify_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -764,13 +796,19 @@ class ServerArchitect(commands.Cog):
         return await self.bot.db.is_authorized(ctx.guild.id, ctx.author.id, role_ids)
 
     def _missing_perms(self, guild: discord.Guild) -> list[str]:
-        me      = guild.me
+        me = guild.me
+        if me is None:
+            return ["Manage Channels", "Manage Roles"]
         missing = []
         if not me.guild_permissions.manage_channels:
             missing.append("Manage Channels")
         if not me.guild_permissions.manage_roles:
             missing.append("Manage Roles")
         return missing
+
+    def _blueprint_view(self, author_id: int, guild: discord.Guild) -> "BlueprintActionsView":
+        """Build the Preview / Modify / Build button row."""
+        return BlueprintActionsView(self, author_id, guild)
 
     # =========================================================================
     # Private control channel
@@ -993,7 +1031,9 @@ class ServerArchitect(commands.Cog):
         if embed is None:
             await ctx.reply("No blueprint on file. Use `$design <theme>` to create one.")
             return
-        await ctx.reply(embed=embed, view=BlueprintActionsView(self, ctx.author.id, ctx.guild))
+        view = self._blueprint_view(ctx.author.id, ctx.guild)
+        msg  = await ctx.reply(embed=embed, view=view)
+        view.message = msg
 
     # =========================================================================
     # COMMAND: modify
@@ -1106,7 +1146,8 @@ class ServerArchitect(commands.Cog):
             inline=False,
         )
         embed.set_footer(text="Use the buttons below · `$build` to apply · `$modify` for more changes")
-        await status.edit(content=None, embed=embed, view=BlueprintActionsView(self, author_id, guild))
+        view = self._blueprint_view(author_id, guild)
+        view.message = await status.edit(content=None, embed=embed, view=view)
 
     # =========================================================================
     # COMMAND: build
@@ -1502,11 +1543,8 @@ class ServerArchitect(commands.Cog):
         await self.bot.db.save_blueprint(guild.id, author.id, theme, style, categories, roles)
         embed = _blueprint_summary_embed(theme, style, categories, roles)
         embed.description = (embed.description or "") + "\n\nUse the buttons below, or `$preview` · `$modify` · `$build`."
-        await thinking.edit(
-            content=None,
-            embed=embed,
-            view=BlueprintActionsView(self, author.id, guild),
-        )
+        view = self._blueprint_view(author.id, guild)
+        view.message = await thinking.edit(content=None, embed=embed, view=view)
 
     # =========================================================================
     # Core: _execute_full_build
@@ -1588,7 +1626,9 @@ class ServerArchitect(commands.Cog):
         for i, role_data in enumerate(roles):
             await safe_edit(content=_progress(0, 0, i))
             role_name = str(role_data.get("name", "")).strip()
-            if role_name and role_name.lower() in existing_role_names:
+            if not role_name:
+                continue
+            if role_name.lower() in existing_role_names:
                 skipped_roles.append(role_name)
                 continue
             role_id = await self._create_role(guild, role_data)
@@ -1606,12 +1646,17 @@ class ServerArchitect(commands.Cog):
         cat_failures  = 0
         channel_failures = 0
         skipped_channels: list[str] = []
+        skipped_categories: list[str] = []
 
         for i, cat_data in enumerate(categories):
+            if not isinstance(cat_data, dict):
+                continue
             await safe_edit(content=_progress(i, channels_done, len(created_role_ids)))
-            cat_id, ch_ids, ch_failures, skipped = await self._create_category_with_channels(guild, cat_data)
+            cat_id, ch_ids, ch_failures, skipped, reused = await self._create_category_with_channels(guild, cat_data)
             if cat_id:
                 created_category_ids.append(cat_id)
+            elif reused:
+                skipped_categories.append(str(cat_data.get("name", "")))
             else:
                 cat_failures += 1
             created_channel_ids.extend(ch_ids)
@@ -1651,7 +1696,7 @@ class ServerArchitect(commands.Cog):
                 ),
                 color=discord.Color.orange(),
             )
-            _add_skipped_field(embed, skipped_channels, skipped_roles)
+            _add_skipped_field(embed, skipped_channels, skipped_roles, skipped_categories)
             await safe_edit(content=None, embed=embed, view=None)
             return
 
@@ -1676,17 +1721,20 @@ class ServerArchitect(commands.Cog):
             ),
             inline=False,
         )
-        if skipped_channels:
-            skipped_str = ", ".join(f"`{name}`" for name in skipped_channels[:10])
-            if len(skipped_channels) > 10:
-                skipped_str += f" …and {len(skipped_channels) - 10} more"
+        if skipped_channels or skipped_categories:
+            skipped_bits = [f"📁 `{name}`" for name in skipped_categories[:5]]
+            skipped_bits += [f"`{name}`" for name in skipped_channels[:10]]
+            skipped_str = ", ".join(skipped_bits)
+            total_skipped = len(skipped_channels) + len(skipped_categories)
+            if total_skipped > len(skipped_bits):
+                skipped_str += f" …and {total_skipped - len(skipped_bits)} more"
             embed.add_field(
                 name="⏭️ Skipped (name collision)",
-                value=skipped_str,
+                value=skipped_str[:1020],
                 inline=False,
             )
         if roles:
-            rnames = ", ".join(f"`{r['name']}`" for r in roles)
+            rnames = ", ".join(f"`{r.get('name', 'Role')}`" for r in roles if isinstance(r, dict))
             if len(rnames) > 1020:
                 rnames = rnames[:1017] + "…"
             embed.add_field(name="🎭 Roles", value=rnames, inline=False)
@@ -1724,6 +1772,8 @@ class ServerArchitect(commands.Cog):
                 await progress_msg.edit(content=content, embed=embed, view=view)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                 pass
+
+        backup_id = ""
 
         # Always reset architect record in finally
         try:
@@ -1805,14 +1855,25 @@ class ServerArchitect(commands.Cog):
         if backup_id:
             embed.set_footer(text=f"Backup ID: {backup_id} · Use `$restore` to recover at any time")
 
-        # Try to edit progress message, fall back to sending in channel
+        # The wipe deletes the channel holding the progress message, so try that
+        # first, then the command channel, then the private channel that survives.
         try:
             await progress_msg.edit(content=None, embed=embed, view=None)
+            return
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-            try:
-                await channel.send(embed=embed)
-            except Exception:
-                pass
+            pass
+        try:
+            await channel.send(embed=embed)
+            return
+        except Exception:
+            pass
+        try:
+            control_id = await self.bot.db.get_control_channel_id(guild.id)
+            control = guild.get_channel(control_id) if control_id else None
+            if isinstance(control, discord.TextChannel):
+                await control.send(embed=embed)
+        except Exception as exc:
+            logger.warning("Could not report wipe result: %s", exc)
 
     # =========================================================================
     # Core: _confirm_restore (called from RestoreSelectView button callback)
@@ -1879,10 +1940,18 @@ class ServerArchitect(commands.Cog):
 
         existing_names = {c.name.lower() for c in guild.channels}
         existing_roles = {r.name.lower() for r in guild.roles}
+        existing_cats = {c.name.lower(): c for c in guild.categories}
+
+        async def safe_edit(content: str | None = None, embed: discord.Embed | None = None) -> None:
+            """Progress edits must never stop a restore (the message can be deleted)."""
+            try:
+                await progress_msg.edit(content=content, embed=embed, view=None)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                logger.warning("Restore progress edit skipped: %s", exc)
 
         # Roles first
         for role_data in roles:
-            await progress_msg.edit(
+            await safe_edit(
                 content=f"🔁 Restoring roles… {created['roles']}/{len(roles)}"
             )
             if role_data["name"].lower() in existing_roles:
@@ -1904,20 +1973,23 @@ class ServerArchitect(commands.Cog):
 
         # Categories and their channels
         for cat_data in cats:
-            await progress_msg.edit(
+            await safe_edit(
                 content=(
                     f"🔁 Restoring categories… {created['cats']}/{len(cats)} · "
                     f"channels {created['channels']}"
                 )
             )
-            if cat_data["name"].lower() in existing_names:
+            cat_key = str(cat_data.get("name", "")).lower()
+            cat_obj = existing_cats.get(cat_key)
+            if cat_obj is not None:
                 skipped["cats"] += 1
-                cat_obj = discord.utils.get(guild.categories, name=cat_data["name"])
             else:
                 try:
                     cat_obj = await guild.create_category(cat_data["name"], reason="Zero: restore from backup")
-                    existing_names.add(cat_data["name"].lower())
+                    existing_names.add(cat_key)
+                    existing_cats[cat_key] = cat_obj
                     created["cats"] += 1
+
                     await asyncio.sleep(0.4)
                 except Exception as exc:
                     logger.warning("Restore: failed to create category %s: %s", cat_data["name"], exc)
@@ -1968,7 +2040,7 @@ class ServerArchitect(commands.Cog):
             ),
             color=discord.Color.green(),
         )
-        await progress_msg.edit(content=None, embed=embed, view=None)
+        await safe_edit(content=None, embed=embed)
 
     # =========================================================================
     # Snapshot capture
@@ -2094,35 +2166,47 @@ class ServerArchitect(commands.Cog):
 
     async def _create_category_with_channels(
         self, guild: discord.Guild, cat_data: dict
-    ) -> tuple[int | None, list[int], int, list[str]]:
-        """Create a category and its child channels.
-        Returns (category_id, [channel_ids], channel_failures, skipped_channel_names)."""
+    ) -> tuple[int | None, list[int], int, list[str], bool]:
+        """Create the category (or reuse it) and its child channels.
+
+        Returns (category_id, [channel_ids], channel_failures, skipped_channel_names, reused).
+        `reused` is True when that category name already exists, so a build adds
+        channels to it instead of making a duplicate category.
+        """
         cat_name    = cat_data.get("name", "Unnamed")
         channel_ids: list[int] = []
         channel_failures = 0
         skipped_channels: list[str] = []
 
-        try:
-            category = await guild.create_category(cat_name, reason="Zero: server setup")
-            await asyncio.sleep(0.5)
-        except discord.Forbidden:
-            logger.error("No permission to create category: %s", cat_name)
-            return None, [], 0, []
-        except discord.HTTPException as exc:
-            if exc.status == 429:
-                logger.warning("Rate limited on category %s — retrying in 2s", cat_name)
-                await asyncio.sleep(2)
-                try:
-                    category = await guild.create_category(cat_name, reason="Zero: server setup")
-                except Exception as re:
-                    logger.error("Category retry failed for %s: %s", cat_name, re)
-                    return None, [], 0, []
-            else:
-                logger.error("Failed to create category %s: %s", cat_name, exc)
-                return None, [], 0, []
-        except Exception as exc:
-            logger.error("Unexpected error creating category %s: %s", cat_name, exc)
-            return None, [], 0, []
+        existing_cat = next(
+            (c for c in guild.categories if c.name.lower() == str(cat_name).lower()),
+            None,
+        )
+        if existing_cat is not None:
+            logger.info("Reusing existing category: %s", cat_name)
+            category = existing_cat
+        else:
+            try:
+                category = await guild.create_category(cat_name, reason="Zero: server setup")
+                await asyncio.sleep(0.5)
+            except discord.Forbidden:
+                logger.error("No permission to create category: %s", cat_name)
+                return None, [], 0, [], False
+            except discord.HTTPException as exc:
+                if exc.status == 429:
+                    logger.warning("Rate limited on category %s — retrying in 2s", cat_name)
+                    await asyncio.sleep(2)
+                    try:
+                        category = await guild.create_category(cat_name, reason="Zero: server setup")
+                    except Exception as re:
+                        logger.error("Category retry failed for %s: %s", cat_name, re)
+                        return None, [], 0, [], False
+                else:
+                    logger.error("Failed to create category %s: %s", cat_name, exc)
+                    return None, [], 0, [], False
+            except Exception as exc:
+                logger.error("Unexpected error creating category %s: %s", cat_name, exc)
+                return None, [], 0, [], False
 
         existing = {c.name.lower() for c in guild.channels}
         for ch in cat_data.get("channels", []):
@@ -2163,7 +2247,13 @@ class ServerArchitect(commands.Cog):
                 logger.error("Unexpected error creating channel %s: %s", ch_name, exc)
                 channel_failures += 1
 
-        return category.id, channel_ids, channel_failures, skipped_channels
+        return (
+            category.id if existing_cat is None else None,
+            channel_ids,
+            channel_failures,
+            skipped_channels,
+            existing_cat is not None,
+        )
 
     # =========================================================================
     # Yua flow (unchanged from original)

@@ -86,6 +86,16 @@ class Admin(commands.Cog):
         if architect is not None:
             await architect.sync_control_access(ctx.guild, target, False)
 
+    @deauthorize.error
+    async def deauthorize_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
+        if isinstance(error, commands.BadUnionArgument):
+            await ctx.reply("Please mention a valid **@user** or **@role**.")
+        elif isinstance(error, commands.MissingRequiredArgument):
+            await ctx.reply("Usage: `$deauthorize @user` or `$deauthorize @role`")
+        else:
+            logger.error("deauthorize error: %s", error)
+            await ctx.reply("Something went wrong. Please try again.")
+
     # ── authorized (list) ─────────────────────────────────────────────────────
 
     @commands.command(name="authorized")

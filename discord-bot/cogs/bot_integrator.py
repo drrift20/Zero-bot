@@ -12,7 +12,7 @@ Persistence (MongoDB)
 Triggers
 --------
 Prefix commands:
-  zero setup <bot_name>       — explicit setup wizard
+  $setup <bot_name>           — explicit setup wizard
 
 Natural-language (on_message, no prefix required):
   "Zero, I added <bot>"
@@ -57,6 +57,12 @@ def _extract_json(text: str) -> str:
 def _strip_zero_prefix(content: str) -> str | None:
     m = re.match(r"^zero[,\s]+(.+)", content.strip(), re.IGNORECASE)
     return m.group(1).strip() if m else None
+
+
+def _safe_channel_name(name: str) -> str:
+    """Discord allows lowercase letters, digits, dashes and underscores only."""
+    cleaned = re.sub(r"[^a-z0-9_-]+", "-", str(name).lower()).strip("-_")
+    return (cleaned or "bot-commands")[:100]
 
 
 class BotIntegrator(commands.Cog):
@@ -153,17 +159,24 @@ class BotIntegrator(commands.Cog):
         requester: discord.Member,
     ) -> None:
         # ── Generate channel suggestions via LLM ──
+        suggestions: list[dict] = []
         try:
             raw = await self.bot.revolver.generate(
                 prompt=f'Bot name / type: "{bot_name}"',
                 system_prompt=_BOT_CHANNELS_SYSTEM,
             )
-            suggestions: list[dict] = json.loads(_extract_json(raw))
+            parsed = json.loads(_extract_json(raw))
+            if isinstance(parsed, dict):
+                parsed = next((v for v in parsed.values() if isinstance(v, list)), [])
+            if isinstance(parsed, list):
+                suggestions = [s for s in parsed if isinstance(s, dict) and s.get("name")]
         except Exception as exc:
             logger.error("Bot channel generation failed for %s: %s", bot_name, exc)
+
+        if not suggestions:
             suggestions = [
                 {
-                    "name": f"{bot_name.lower().replace(' ', '-')}-commands",
+                    "name": f"{bot_name}-commands",
                     "topic": f"Commands for {bot_name}",
                 }
             ]
@@ -183,8 +196,8 @@ class BotIntegrator(commands.Cog):
         existing = {c.name.lower() for c in guild.channels}
 
         for s in suggestions[:2]:
-            ch_name: str = s.get("name", "bot-commands")
-            ch_topic: str = s.get("topic", "")
+            ch_name: str = _safe_channel_name(s.get("name", "bot-commands"))
+            ch_topic: str = str(s.get("topic", ""))[:1024]
             if ch_name.lower() in existing:
                 skipped_channels.append(ch_name)
                 continue
